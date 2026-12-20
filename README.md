@@ -13,7 +13,7 @@ A small Windows app that shrinks OBS gameplay recordings with your GPU's video e
 - Smart or constant bit allocation, Max quality / Balanced / Fast presets, 1–3 videos at once
 - **Test 20s** button: compresses a sample and plays a split-screen comparison
 - Updates itself from this repo's releases
-- Styled to match the Ricochet panel for Premiere Pro (Inter / JetBrains Mono, bundled under the SIL Open Font License; see `src/fonts`)
+- Styled to match Ricochet 34 for Premiere Pro (Inter / JetBrains Mono, bundled under the SIL Open Font License; see `src/fonts`)
 
 ## Install
 
