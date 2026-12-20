@@ -773,7 +773,7 @@ function Update-WatchUi {
     } else {
         $ui.BtnWatch.Content = 'Choose folder…'
         $ui.BtnWatchOff.Visibility = 'Collapsed'
-        $ui.WatchText.Text = 'Pick a folder (like your OBS recordings folder). Everything in it gets compressed, and new recordings are picked up automatically while this app is open.'
+        $ui.WatchText.Text = 'Compresses a folder, then new recordings as they land.'
     }
 }
 
