@@ -1,0 +1,1290 @@
+﻿# Recording Compressor - a small Windows app that shrinks OBS recordings with NVENC.
+# Keeps every audio track (copied bit-for-bit), never touches the originals.
+# Launch with "Recording Compressor.bat".
+
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Windows.Forms, System.IO.Compression, System.IO.Compression.FileSystem
+
+function Show-Error($err) {
+    $msg = "$err"
+    if ($err.InvocationInfo) { $msg += "`n`n" + $err.InvocationInfo.PositionMessage }
+    [System.Windows.MessageBox]::Show($msg, 'Recording Compressor - error', 'OK', 'Error') | Out-Null
+}
+
+try {
+
+Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+namespace RC {
+    public class QueueItem : INotifyPropertyChanged {
+        public event PropertyChangedEventHandler PropertyChanged;
+        private void Raise(string n) { PropertyChangedEventHandler h = PropertyChanged; if (h != null) h(this, new PropertyChangedEventArgs(n)); }
+        private string _name = "";   public string Name        { get { return _name; }   set { _name = value;   Raise("Name"); } }
+        private string _detail = ""; public string Detail      { get { return _detail; } set { _detail = value; Raise("Detail"); } }
+        private string _status = ""; public string Status      { get { return _status; } set { _status = value; Raise("Status"); } }
+        private string _brush = "#8A8A99"; public string StatusBrush { get { return _brush; } set { _brush = value; Raise("StatusBrush"); } }
+        private double _progress;    public double Progress    { get { return _progress; } set { _progress = value; Raise("Progress"); } }
+        public string Path = "";
+        public string State = "Waiting";
+        public bool Probed;
+        public double Duration;
+        public int AudioTracks;
+        public long Size;
+        public string BaseDetail = "";
+        public string OutPath = "";
+        public string LogPath = "";
+    }
+    public static class Native {
+        [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
+        [DllImport("kernel32.dll")] private static extern uint SetThreadExecutionState(uint flags);
+        public static void DarkTitleBar(IntPtr h, int captionColor) {
+            try { int on = 1; DwmSetWindowAttribute(h, 20, ref on, 4); DwmSetWindowAttribute(h, 35, ref captionColor, 4); } catch { }
+        }
+        public static void KeepAwake(bool on) { SetThreadExecutionState(on ? 0x80000001u : 0x80000000u); }
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)] private static extern int SetCurrentProcessExplicitAppUserModelID(string id);
+        public static void SetAppId(string id) { try { SetCurrentProcessExplicitAppUserModelID(id); } catch { } }
+    }
+}
+'@
+
+# ------------------------------------------------------------------ UI layout
+[xml]$xaml = @'
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Recording Compressor" Width="900" Height="940" MinWidth="720" MinHeight="760"
+        Background="#16161A" Foreground="#E8E8F0" FontFamily="Segoe UI Variable Text, Segoe UI" FontSize="13"
+        AllowDrop="True" WindowStartupLocation="CenterScreen" UseLayoutRounding="True">
+  <Window.Resources>
+    <Style TargetType="Button">
+      <Setter Property="Foreground" Value="#E8E8F0"/>
+      <Setter Property="Background" Value="#2A2A33"/>
+      <Setter Property="Padding" Value="16,9"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="b" Background="{TemplateBinding Background}" CornerRadius="8" Padding="{TemplateBinding Padding}">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="b" Property="Opacity" Value="0.85"/></Trigger>
+              <Trigger Property="IsPressed" Value="True"><Setter TargetName="b" Property="Opacity" Value="0.7"/></Trigger>
+              <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.4"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="Accent" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+      <Setter Property="Background" Value="#7C5CFF"/>
+      <Setter Property="Foreground" Value="White"/>
+    </Style>
+    <Style x:Key="Seg" TargetType="RadioButton">
+      <Setter Property="Foreground" Value="#B8B8C6"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="RadioButton">
+            <Border x:Name="b" Background="#26262E" BorderBrush="Transparent" BorderThickness="1" CornerRadius="8" Padding="14,7" Margin="0,0,6,0">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="b" Property="BorderBrush" Value="#4A4A58"/></Trigger>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="b" Property="Background" Value="#7C5CFF"/>
+                <Setter Property="Foreground" Value="White"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style TargetType="ProgressBar">
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ProgressBar">
+            <Grid>
+              <Border CornerRadius="2" Background="#2A2A33"/>
+              <Border x:Name="PART_Track"/>
+              <Border x:Name="PART_Indicator" CornerRadius="2" Background="{TemplateBinding Foreground}" HorizontalAlignment="Left"/>
+            </Grid>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style TargetType="Slider">
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Slider">
+            <Grid Height="22">
+              <Border Height="4" CornerRadius="2" Background="#2A2A33" VerticalAlignment="Center"/>
+              <Track x:Name="PART_Track">
+                <Track.DecreaseRepeatButton>
+                  <RepeatButton Command="Slider.DecreaseLarge" Focusable="False">
+                    <RepeatButton.Template>
+                      <ControlTemplate TargetType="RepeatButton">
+                        <Border Background="Transparent"><Border Height="4" CornerRadius="2" Background="#7C5CFF" VerticalAlignment="Center"/></Border>
+                      </ControlTemplate>
+                    </RepeatButton.Template>
+                  </RepeatButton>
+                </Track.DecreaseRepeatButton>
+                <Track.IncreaseRepeatButton>
+                  <RepeatButton Command="Slider.IncreaseLarge" Focusable="False">
+                    <RepeatButton.Template>
+                      <ControlTemplate TargetType="RepeatButton"><Border Background="Transparent"/></ControlTemplate>
+                    </RepeatButton.Template>
+                  </RepeatButton>
+                </Track.IncreaseRepeatButton>
+                <Track.Thumb>
+                  <Thumb Width="18" Height="18" Cursor="Hand">
+                    <Thumb.Template>
+                      <ControlTemplate TargetType="Thumb"><Ellipse Fill="White" Stroke="#7C5CFF" StrokeThickness="3"/></ControlTemplate>
+                    </Thumb.Template>
+                  </Thumb>
+                </Track.Thumb>
+              </Track>
+            </Grid>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style TargetType="ScrollBar">
+      <Setter Property="Width" Value="8"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ScrollBar">
+            <Track x:Name="PART_Track" IsDirectionReversed="True">
+              <Track.Thumb>
+                <Thumb>
+                  <Thumb.Template>
+                    <ControlTemplate TargetType="Thumb"><Border CornerRadius="4" Background="#3A3A44"/></ControlTemplate>
+                  </Thumb.Template>
+                </Thumb>
+              </Track.Thumb>
+            </Track>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+  </Window.Resources>
+
+  <Grid Margin="24">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="*"/>
+      <RowDefinition Height="Auto"/>
+    </Grid.RowDefinitions>
+
+    <DockPanel Grid.Row="0" Margin="0,0,0,16">
+      <StackPanel DockPanel.Dock="Right" VerticalAlignment="Top">
+        <Button x:Name="BtnUpdates" Content="Check for updates" Padding="12,6" FontSize="12"/>
+        <TextBlock x:Name="VersionText" Foreground="#6E6E7C" FontSize="11" HorizontalAlignment="Right" Margin="0,6,0,0"/>
+      </StackPanel>
+      <StackPanel>
+        <TextBlock Text="Recording Compressor" FontSize="26" FontWeight="SemiBold" FontFamily="Segoe UI Variable Display, Segoe UI"/>
+        <TextBlock Text="RTX NVENC  ·  every audio track kept  ·  originals never touched" Foreground="#8A8A99" Margin="0,4,0,0"/>
+      </StackPanel>
+    </DockPanel>
+
+    <StackPanel Grid.Row="1">
+    <Border x:Name="UpdateBanner" Background="#1F2A44" CornerRadius="10" Padding="14" Margin="0,0,0,12" Visibility="Collapsed">
+      <DockPanel>
+        <Button x:Name="BtnInstallUpdate" DockPanel.Dock="Right" Content="Install &amp; restart" Style="{StaticResource Accent}" Margin="12,0,0,0"/>
+        <TextBlock x:Name="UpdateText" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="#C7D7FF"/>
+      </DockPanel>
+    </Border>
+    <Border x:Name="Banner" Background="#3A2A12" CornerRadius="10" Padding="14" Margin="0,0,0,12" Visibility="Collapsed">
+      <DockPanel>
+        <Button x:Name="BtnInstall" DockPanel.Dock="Right" Content="Install FFmpeg" Style="{StaticResource Accent}" Margin="12,0,0,0"/>
+        <TextBlock x:Name="BannerText" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="#FCD9A0"
+                   Text="FFmpeg isn't installed yet. It's free and does the actual compressing."/>
+      </DockPanel>
+    </Border>
+    </StackPanel>
+
+    <Grid Grid.Row="2" Height="136" Margin="0,0,0,12">
+      <Rectangle x:Name="DropRect" RadiusX="12" RadiusY="12" Stroke="#3A3A46" StrokeThickness="1.5" StrokeDashArray="4 3" Fill="#1B1B21"/>
+      <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
+        <TextBlock Text="&#xE898;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="26" HorizontalAlignment="Center" Foreground="#9B87FF"/>
+        <TextBlock Text="Drop recordings or folders here" FontSize="15" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,8,0,10"/>
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+          <Button x:Name="BtnAddFiles" Content="Add files" Margin="0,0,8,0"/>
+          <Button x:Name="BtnAddFolder" Content="Add folder"/>
+        </StackPanel>
+      </StackPanel>
+    </Grid>
+
+    <Border Grid.Row="3" Background="#1E1E24" CornerRadius="12" Padding="18" Margin="0,0,0,12">
+      <StackPanel>
+        <DockPanel>
+          <TextBlock x:Name="QualityLabel" DockPanel.Dock="Right" Foreground="#B8A8FF" FontWeight="SemiBold"/>
+          <TextBlock Text="Quality" FontWeight="SemiBold"/>
+        </DockPanel>
+        <Slider x:Name="QualitySlider" Minimum="16" Maximum="30" Value="22" IsSnapToTickEnabled="True" TickFrequency="1" Margin="0,10,0,4"/>
+        <DockPanel>
+          <TextBlock DockPanel.Dock="Right" Text="Smaller files" Foreground="#6E6E7C" FontSize="11"/>
+          <TextBlock Text="Higher quality" Foreground="#6E6E7C" FontSize="11"/>
+        </DockPanel>
+        <Grid Margin="0,16,0,0">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto"/>
+            <ColumnDefinition Width="24"/>
+            <ColumnDefinition Width="*"/>
+          </Grid.ColumnDefinitions>
+          <StackPanel Grid.Column="0">
+            <TextBlock Text="Format" FontWeight="SemiBold" Margin="0,0,0,8"/>
+            <StackPanel Orientation="Horizontal">
+              <RadioButton x:Name="RbHevc" GroupName="codec" Style="{StaticResource Seg}" Content="HEVC · best for Premiere"/>
+              <RadioButton x:Name="RbAv1" GroupName="codec" Style="{StaticResource Seg}" Content="AV1 · smallest"/>
+            </StackPanel>
+          </StackPanel>
+          <StackPanel Grid.Column="2">
+            <TextBlock Text="Save to" FontWeight="SemiBold" Margin="0,0,0,8"/>
+            <StackPanel Orientation="Horizontal">
+              <RadioButton x:Name="RbOutNext" GroupName="out" Style="{StaticResource Seg}" Content="Compressed folder"/>
+              <RadioButton x:Name="RbOutCustom" GroupName="out" Style="{StaticResource Seg}" Content="Choose folder…"/>
+            </StackPanel>
+            <TextBlock x:Name="OutPathText" Foreground="#6E6E7C" FontSize="11" Margin="0,6,0,0" TextTrimming="CharacterEllipsis"/>
+          </StackPanel>
+        </Grid>
+        <Grid Margin="0,14,0,0">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto"/>
+            <ColumnDefinition Width="24"/>
+            <ColumnDefinition Width="Auto"/>
+            <ColumnDefinition Width="24"/>
+            <ColumnDefinition Width="*"/>
+          </Grid.ColumnDefinitions>
+          <StackPanel Grid.Column="0">
+            <TextBlock Text="Speed" FontWeight="SemiBold" Margin="0,0,0,8"/>
+            <StackPanel Orientation="Horizontal">
+              <RadioButton x:Name="RbMax" GroupName="speed" Style="{StaticResource Seg}" Content="Max quality"/>
+              <RadioButton x:Name="RbBal" GroupName="speed" Style="{StaticResource Seg}" Content="Balanced"/>
+              <RadioButton x:Name="RbFast" GroupName="speed" Style="{StaticResource Seg}" Content="Fast"/>
+            </StackPanel>
+          </StackPanel>
+          <StackPanel Grid.Column="2">
+            <TextBlock Text="Bit allocation" FontWeight="SemiBold" Margin="0,0,0,8"/>
+            <StackPanel Orientation="Horizontal">
+              <RadioButton x:Name="RbSmart" GroupName="mode" Style="{StaticResource Seg}" Content="Smart" ToolTip="Spends bits where you'd notice them. Smaller files, same look."/>
+              <RadioButton x:Name="RbConst" GroupName="mode" Style="{StaticResource Seg}" Content="Constant" ToolTip="Every frame gets exactly the same quality. Bigger files."/>
+            </StackPanel>
+          </StackPanel>
+          <StackPanel Grid.Column="4">
+            <TextBlock Text="Videos at once" FontWeight="SemiBold" Margin="0,0,0,8"/>
+            <StackPanel Orientation="Horizontal">
+              <RadioButton x:Name="RbJ1" GroupName="jobs" Style="{StaticResource Seg}" Content="1" MinWidth="44"/>
+              <RadioButton x:Name="RbJ2" GroupName="jobs" Style="{StaticResource Seg}" Content="2" MinWidth="44"/>
+              <RadioButton x:Name="RbJ3" GroupName="jobs" Style="{StaticResource Seg}" Content="3" MinWidth="44"/>
+            </StackPanel>
+          </StackPanel>
+        </Grid>
+        <Border Margin="0,16,0,0" Background="#26262E" CornerRadius="10" Padding="14,10">
+          <DockPanel>
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+              <Button x:Name="BtnWatchOff" Content="Turn off" Margin="0,0,8,0" Visibility="Collapsed"/>
+              <Button x:Name="BtnWatch" Content="Choose folder…" Style="{StaticResource Accent}"/>
+            </StackPanel>
+            <StackPanel VerticalAlignment="Center">
+              <TextBlock Text="Auto-compress folder" FontWeight="SemiBold"/>
+              <TextBlock x:Name="WatchText" Foreground="#8A8A99" FontSize="12" Margin="0,2,12,0" TextWrapping="Wrap"/>
+            </StackPanel>
+          </DockPanel>
+        </Border>
+      </StackPanel>
+    </Border>
+
+    <Grid Grid.Row="4">
+      <ListBox x:Name="Queue" Background="Transparent" BorderThickness="0" Foreground="#E8E8F0"
+               HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+        <ListBox.ItemContainerStyle>
+          <Style TargetType="ListBoxItem">
+            <Setter Property="Margin" Value="0,0,0,8"/>
+            <Setter Property="Template">
+              <Setter.Value>
+                <ControlTemplate TargetType="ListBoxItem"><ContentPresenter/></ControlTemplate>
+              </Setter.Value>
+            </Setter>
+          </Style>
+        </ListBox.ItemContainerStyle>
+        <ListBox.ItemTemplate>
+          <DataTemplate>
+            <Border Background="#1E1E24" CornerRadius="10" Padding="14,12" ToolTip="Double-click to show in File Explorer">
+              <Grid>
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="*"/>
+                  <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                  <RowDefinition Height="Auto"/>
+                  <RowDefinition Height="Auto"/>
+                  <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+                <TextBlock Text="{Binding Name}" FontWeight="SemiBold" Foreground="#EDEDF3" TextTrimming="CharacterEllipsis"/>
+                <TextBlock Grid.Column="1" Text="{Binding Status}" Foreground="{Binding StatusBrush}" FontWeight="SemiBold" Margin="12,0,0,0"/>
+                <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Text="{Binding Detail}" Foreground="#8A8A99" FontSize="12" Margin="0,3,0,8" TextTrimming="CharacterEllipsis"/>
+                <ProgressBar Grid.Row="2" Grid.ColumnSpan="2" Height="4" Minimum="0" Maximum="100"
+                             Value="{Binding Progress, Mode=OneWay}" Foreground="{Binding StatusBrush}"/>
+              </Grid>
+            </Border>
+          </DataTemplate>
+        </ListBox.ItemTemplate>
+      </ListBox>
+      <TextBlock x:Name="EmptyText" Text="No recordings added yet" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#5A5A68"/>
+    </Grid>
+
+    <Grid Grid.Row="5" Margin="0,12,0,0">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="*"/>
+        <ColumnDefinition Width="Auto"/>
+        <ColumnDefinition Width="Auto"/>
+        <ColumnDefinition Width="Auto"/>
+      </Grid.ColumnDefinitions>
+      <StackPanel VerticalAlignment="Center" Margin="0,0,24,0">
+        <TextBlock x:Name="SummaryText" Foreground="#B8B8C6"/>
+        <ProgressBar x:Name="OverallBar" Height="4" Minimum="0" Maximum="1" Margin="0,8,0,0" Foreground="#7C5CFF"/>
+      </StackPanel>
+      <Button x:Name="BtnClear" Grid.Column="1" Content="Clear list" Margin="0,0,8,0"/>
+      <Button x:Name="BtnTest" Grid.Column="2" Content="Test 20s" Margin="0,0,8,0" ToolTip="Compress 20 seconds of the selected video and show a side-by-side comparison"/>
+      <Button x:Name="BtnStart" Grid.Column="3" Content="Start compressing" Style="{StaticResource Accent}" MinWidth="170"/>
+    </Grid>
+  </Grid>
+</Window>
+'@
+
+[RC.Native]::SetAppId('RecordingCompressor.App')
+$window = [Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
+$iconPath = Join-Path $PSScriptRoot 'icon.ico'
+if ([IO.File]::Exists($iconPath)) {
+    try { $window.Icon = [System.Windows.Media.Imaging.BitmapFrame]::Create((New-Object Uri $iconPath)) } catch { }
+}
+$ui = @{}
+foreach ($n in 'Banner','BannerText','BtnInstall','DropRect','BtnAddFiles','BtnAddFolder','QualityLabel','QualitySlider',
+               'RbHevc','RbAv1','RbOutNext','RbOutCustom','OutPathText','Queue','EmptyText','SummaryText','OverallBar',
+               'BtnClear','BtnStart','RbMax','RbBal','RbFast','RbJ1','RbJ2','RbJ3','BtnWatch','BtnWatchOff','WatchText','RbSmart','RbConst','BtnTest','BtnUpdates','VersionText','UpdateBanner','UpdateText','BtnInstallUpdate') {
+    $ui[$n] = $window.FindName($n)
+}
+$window.TaskbarItemInfo = New-Object System.Windows.Shell.TaskbarItemInfo
+
+# ------------------------------------------------------------------ state
+$C_WAIT = '#8A8A99'; $C_RUN = '#9B87FF'; $C_DONE = '#34D399'; $C_FAIL = '#F87171'; $C_SKIP = '#6E6E7C'
+$Extensions = @('.mp4', '.mkv', '.mov', '.flv')
+
+$script:items = New-Object 'System.Collections.ObjectModel.ObservableCollection[RC.QueueItem]'
+$ui.Queue.ItemsSource = $script:items
+$script:running = $false
+$script:jobs = New-Object System.Collections.ArrayList
+$script:savedBytes = [long]0
+$script:installProc = $null
+$script:ffmpeg = $null; $script:ffprobe = $null
+
+# ------------------------------------------------------------------ settings
+$settingsDir  = Join-Path $env:APPDATA 'RecordingCompressor'
+$settingsFile = Join-Path $settingsDir 'settings.json'
+$script:cfg = @{ CQ = 22; Codec = 'hevc'; OutDir = ''; Speed = 'balanced'; Jobs = 2; WatchDir = ''; Mode = 'smart' }
+if ([IO.File]::Exists($settingsFile)) {
+    try {
+        $j = [IO.File]::ReadAllText($settingsFile) | ConvertFrom-Json
+        if ($j.CQ) { $script:cfg.CQ = [int]$j.CQ }
+        if ($j.Codec) { $script:cfg.Codec = [string]$j.Codec }
+        if ($j.Speed) { $script:cfg.Speed = [string]$j.Speed }
+        if ($j.Mode) { $script:cfg.Mode = [string]$j.Mode }
+        if ($j.Jobs) { $script:cfg.Jobs = [math]::Min(3, [math]::Max(1, [int]$j.Jobs)) }
+        if ($j.WatchDir -and [IO.Directory]::Exists([string]$j.WatchDir)) { $script:cfg.WatchDir = [string]$j.WatchDir }
+        if ($j.OutDir -and [IO.Directory]::Exists([string]$j.OutDir)) { $script:cfg.OutDir = [string]$j.OutDir }
+    } catch { }
+}
+function Save-Settings {
+    try {
+        [void][IO.Directory]::CreateDirectory($settingsDir)
+        [IO.File]::WriteAllText($settingsFile, ($script:cfg | ConvertTo-Json))
+    } catch { }
+}
+
+# ------------------------------------------------------------------ helpers
+function Fmt-Size([double]$b) {
+    if ($b -ge 1GB) { return ('{0:N2} GB' -f ($b / 1GB)) }
+    return ('{0:N0} MB' -f ($b / 1MB))
+}
+function Fmt-Time([double]$s) {
+    $t = [TimeSpan]::FromSeconds([math]::Max(0, $s))
+    if ($t.TotalHours -ge 1) { return $t.ToString('h\:mm\:ss') }
+    return $t.ToString('m\:ss')
+}
+function Q([string]$s) { return '"' + $s + '"' }
+
+function Find-Tool([string]$name) {
+    $exe = "$name.exe"
+    $local = Join-Path $PSScriptRoot $exe
+    if ([IO.File]::Exists($local)) { return $local }
+    $dirs = ($env:Path + ';' + [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' +
+             [Environment]::GetEnvironmentVariable('Path', 'User')) -split ';'
+    $dirs += (Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Links')
+    foreach ($d in $dirs) {
+        if (-not $d) { continue }
+        try { $p = Join-Path ([Environment]::ExpandEnvironmentVariables($d.Trim())) $exe } catch { continue }
+        if ([IO.File]::Exists($p)) { return $p }
+    }
+    $pkgs = Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Packages'
+    if ([IO.Directory]::Exists($pkgs)) {
+        $f = Get-ChildItem -LiteralPath $pkgs -Recurse -Filter $exe -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($f) { return $f.FullName }
+    }
+    return $null
+}
+
+function Refresh-Tools {
+    $script:ffmpeg = Find-Tool 'ffmpeg'
+    $script:ffprobe = Find-Tool 'ffprobe'
+    $script:caps = @{}
+    if ($script:ffmpeg -and $script:ffprobe) {
+        $ui.Banner.Visibility = 'Collapsed'
+    } else {
+        $ui.Banner.Visibility = 'Visible'
+    }
+    Update-Ui
+}
+
+function Run-Capture([string]$exe, [string]$arguments) {
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $exe; $psi.Arguments = $arguments
+    $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
+    $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
+    $psi.StandardOutputEncoding = [Text.Encoding]::UTF8
+    $p = [Diagnostics.Process]::Start($psi)
+    $null = $p.StandardError.ReadToEndAsync()
+    $out = $p.StandardOutput.ReadToEnd()
+    $p.WaitForExit()
+    return $out
+}
+
+function Probe-File([string]$path) {
+    $json = Run-Capture $script:ffprobe ('-v error -probesize 200M -analyzeduration 200M -show_entries format=duration:stream=codec_type -of json ' + (Q $path))
+    $o = $json | ConvertFrom-Json
+    $audio = @($o.streams | Where-Object { $_.codec_type -eq 'audio' }).Count
+    $dur = 0.0
+    if ($o.format -and $o.format.duration) {
+        $dur = [double]::Parse([string]$o.format.duration, [Globalization.CultureInfo]::InvariantCulture)
+    }
+    return @{ Audio = $audio; Duration = $dur }
+}
+
+function Probe-Item($item) {
+    $item.Probed = $true
+    try {
+        $r = Probe-File $item.Path
+        $item.AudioTracks = $r.Audio; $item.Duration = $r.Duration
+        $tracks = if ($r.Audio -eq 1) { '1 audio track' } else { "$($r.Audio) audio tracks" }
+        $item.BaseDetail = "$(Fmt-Size $item.Size)  ·  $(Fmt-Time $r.Duration)  ·  $tracks"
+        $item.Detail = $item.BaseDetail
+    } catch {
+        Set-State $item 'Failed' "Can't read" $C_FAIL
+        $item.Detail = "Not a readable video file  ·  $(Fmt-Size $item.Size)"
+    }
+}
+
+function Set-State($item, [string]$state, [string]$status, [string]$brush) {
+    $item.State = $state; $item.Status = $status; $item.StatusBrush = $brush
+}
+
+function Get-OutPath($item) {
+    $dir = if ($script:cfg.OutDir) { $script:cfg.OutDir } else { Join-Path ([IO.Path]::GetDirectoryName($item.Path)) 'Compressed' }
+    $out = Join-Path $dir ([IO.Path]::GetFileNameWithoutExtension($item.Path) + '.mp4')
+    if ($out -eq $item.Path) { $out = Join-Path $dir ([IO.Path]::GetFileNameWithoutExtension($item.Path) + '_compressed.mp4') }
+    return $out
+}
+
+function Get-VideoFiles([string]$root) {
+    $result = New-Object System.Collections.Generic.List[string]
+    $stack = New-Object System.Collections.Generic.Stack[string]
+    $stack.Push($root)
+    $outDir = if ($script:cfg.OutDir) { $script:cfg.OutDir.TrimEnd('\') } else { '' }
+    while ($stack.Count -gt 0) {
+        $d = $stack.Pop()
+        try {
+            foreach ($f in [IO.Directory]::GetFiles($d)) {
+                if ($Extensions -contains [IO.Path]::GetExtension($f).ToLower() -and -not $f.EndsWith('.partial.mp4')) { $result.Add($f) }
+            }
+            foreach ($sd in [IO.Directory]::GetDirectories($d)) {
+                if ([IO.Path]::GetFileName($sd) -eq 'Compressed') { continue }
+                if ($outDir -and $sd.TrimEnd('\') -ieq $outDir) { continue }
+                $stack.Push($sd)
+            }
+        } catch { }
+    }
+    return $result.ToArray()
+}
+
+function Test-Busy([string]$f) {
+    try {
+        if (([DateTime]::Now - [IO.File]::GetLastWriteTime($f)).TotalSeconds -lt 30) { return $true }
+        $fs = [IO.File]::Open($f, 'Open', 'Read', 'None'); $fs.Close(); return $false
+    } catch { return $true }
+}
+
+$script:nextScan = [DateTime]::MinValue
+function Scan-Watch {
+    $script:nextScan = [DateTime]::Now.AddSeconds(60)
+    $dir = $script:cfg.WatchDir
+    if (-not $dir) { return }
+    if (-not [IO.Directory]::Exists($dir)) { $ui.WatchText.Text = "Can't find $dir (drive unplugged?). Will keep checking."; return }
+    $queued = @{}
+    foreach ($i in $script:items) { $queued[$i.Path.ToLower()] = $true }
+    $new = New-Object System.Collections.Generic.List[string]
+    $busy = 0
+    foreach ($f in (Get-VideoFiles $dir)) {
+        if ($queued.ContainsKey($f.ToLower())) { continue }
+        if ([IO.File]::Exists((Get-OutPath @{ Path = $f }))) { continue }
+        if (Test-Busy $f) { $busy++; continue }
+        $new.Add($f)
+    }
+    if ($new.Count -gt 0) { Add-Paths $new.ToArray() }
+    $note = if ($busy -gt 0) { "  ·  $busy still recording" } else { '' }
+    $ui.WatchText.Text = "Watching $dir (and subfolders)  ·  checked $([DateTime]::Now.ToString('h:mm tt'))$note"
+    if ($new.Count -gt 0 -and -not $script:running) { Start-Run }
+}
+
+function Update-WatchUi {
+    if ($script:cfg.WatchDir) {
+        $ui.BtnWatch.Content = 'Change…'
+        $ui.BtnWatchOff.Visibility = 'Visible'
+        $ui.WatchText.Text = "Watching $($script:cfg.WatchDir) (and subfolders)"
+    } else {
+        $ui.BtnWatch.Content = 'Choose folder…'
+        $ui.BtnWatchOff.Visibility = 'Collapsed'
+        $ui.WatchText.Text = 'Pick a folder (like your OBS recordings folder). Everything in it gets compressed, and new recordings are picked up automatically while this app is open.'
+    }
+}
+
+function Add-Paths([string[]]$paths) {
+    $files = New-Object System.Collections.Generic.List[string]
+    foreach ($p in $paths) {
+        if ([IO.Directory]::Exists($p)) {
+            foreach ($f in (Get-VideoFiles $p)) { $files.Add($f) }
+        } elseif ([IO.File]::Exists($p)) {
+            $files.Add($p)
+        }
+    }
+    $existing = @{}
+    foreach ($i in $script:items) { $existing[$i.Path.ToLower()] = $true }
+    foreach ($f in $files) {
+        $ext = [IO.Path]::GetExtension($f).ToLower()
+        if ($Extensions -notcontains $ext) { continue }
+        if ($f.EndsWith('.partial.mp4')) { continue }
+        if ([IO.Path]::GetFileName([IO.Path]::GetDirectoryName($f)) -eq 'Compressed') { continue }
+        if ($existing.ContainsKey($f.ToLower())) { continue }
+        $existing[$f.ToLower()] = $true
+        $item = New-Object RC.QueueItem
+        $item.Path = $f
+        $item.Name = [IO.Path]::GetFileName($f)
+        $item.Size = (New-Object IO.FileInfo $f).Length
+        $item.Detail = "$(Fmt-Size $item.Size)  ·  reading…"
+        Set-State $item 'Waiting' 'Queued' $C_WAIT
+        $script:items.Add($item)
+    }
+    Update-Ui
+}
+
+# ------------------------------------------------------------------ encoding
+function Run-Exit([string]$exe, [string]$arguments) {
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $exe; $psi.Arguments = $arguments
+    $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
+    $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
+    $p = [Diagnostics.Process]::Start($psi)
+    $null = $p.StandardOutput.ReadToEndAsync(); $null = $p.StandardError.ReadToEndAsync()
+    if (-not $p.WaitForExit(20000)) { try { $p.Kill() } catch { }; return 1 }
+    return $p.ExitCode
+}
+
+# Checks once whether this GPU/driver/FFmpeg supports an optional feature
+$script:caps = @{}
+function Test-Cap([string]$codec, [string]$cap) {
+    $key = "$codec|$cap"
+    if ($script:caps.ContainsKey($key)) { return $script:caps[$key] }
+    $opt = if ($cap -eq 'uhq') { '-tune uhq' } else { '-tune hq -split_encode_mode 2' }
+    $a = "-hide_banner -loglevel error -f lavfi -i testsrc2=s=1920x1080:r=60:d=0.3 -pix_fmt p010le -c:v $codec -preset p5 $opt -rc vbr -cq 22 -b:v 0 -f null -"
+    $ok = (Run-Exit $script:ffmpeg $a) -eq 0
+    $script:caps[$key] = $ok
+    return $ok
+}
+
+function Get-EncodeArgs([bool]$gpu, [bool]$extras) {
+    $q = [int]$script:cfg.CQ
+    $codec = if ($script:cfg.Codec -eq 'av1') { 'av1_nvenc' } else { 'hevc_nvenc' }
+    switch ($script:cfg.Speed) {
+        'max'   { $preset = 'p7'; $mp = 'fullres';  $la = 32 }
+        'fast'  { $preset = 'p3'; $mp = 'disabled'; $la = 8 }
+        default { $preset = 'p5'; $mp = 'qres';     $la = 20 }
+    }
+    $tune = 'hq'; $extra = ''
+    if ($extras) {
+        if ($script:cfg.Speed -eq 'max' -and (Test-Cap $codec 'uhq')) { $tune = 'uhq' }
+        if ([int]$script:cfg.Jobs -eq 1 -and (Test-Cap $codec 'split')) { $extra = ' -split_encode_mode 2' }
+    }
+    if ($script:cfg.Mode -eq 'constant') {
+        $rc = "-rc constqp -qp $q"
+    } else {
+        # Smart: quality target with a very high ceiling, so busy scenes are never starved
+        $rc = "-rc vbr -cq $q -b:v 0 -maxrate 400M -bufsize 800M -multipass $mp -spatial-aq 1 -rc-lookahead $la"
+        if ($codec -eq 'hevc_nvenc') { $rc += ' -temporal-aq 1' }
+    }
+    $fmt = if ($gpu) { '-vf scale_cuda=format=p010le' } else { '-pix_fmt p010le' }
+    $tail = if ($codec -eq 'hevc_nvenc') { ' -bf 3 -b_ref_mode middle -tag:v hvc1' } else { '' }
+    return "-c:v $codec -preset $preset -tune $tune $rc$extra $fmt$tail"
+}
+
+# Attempts, in order: 0 = GPU + extras, 1 = GPU, 2 = GPU + AAC audio, 3 = CPU decode, 4 = CPU decode + AAC
+function Launch-Job($item, [int]$attempt) {
+    $gpu = $attempt -le 2
+    $extras = $attempt -eq 0
+    $aac = ($attempt -eq 2 -or $attempt -eq 4)
+    $out = Get-OutPath $item
+    foreach ($j in $script:jobs) { if ($j.Out -eq $out) { $out = $out -replace '\.mp4$', ' (2).mp4' } }
+    [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($out))
+    $tmp = $out -replace '\.mp4$', '.partial.mp4'
+
+    $hw    = if ($gpu) { '-hwaccel cuda -hwaccel_output_format cuda -extra_hw_frames 40' } else { '' }
+    $audio = if ($aac) { '-c:a aac -b:a 320k' } else { '-c:a copy' }
+    $maps = ' -map 0:v:0'
+    for ($a = 0; $a -lt $item.AudioTracks; $a++) { $maps += " -map 0:a:$a" }
+    $arguments = "-hide_banner -nostdin -loglevel error -y -probesize 200M -analyzeduration 200M $hw -i " + (Q $item.Path) +
+                 $maps + ' -map_metadata 0 ' + (Get-EncodeArgs $gpu $extras) + " $audio" +
+                 ' -movflags +faststart -progress pipe:1 -nostats ' + (Q $tmp)
+
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $script:ffmpeg; $psi.Arguments = $arguments
+    $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
+    $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
+    $p = [Diagnostics.Process]::Start($psi)
+    $job = @{ Item = $item; Proc = $p; OutTask = $p.StandardOutput.ReadLineAsync(); ErrTask = $p.StandardError.ReadToEndAsync()
+              Attempt = $attempt; Out = $out; Tmp = $tmp; Time = 0.0; Speed = 0.0; Args = $arguments }
+    [void]$script:jobs.Add($job)
+    $item.Progress = 0
+    Set-State $item 'Running' 'Starting…' $C_RUN
+}
+
+function Remove-Temp([string]$path) {
+    for ($k = 0; $k -lt 5; $k++) {
+        try { if ([IO.File]::Exists($path)) { [IO.File]::Delete($path) }; return } catch { Start-Sleep -Milliseconds 200 }
+    }
+}
+
+function Write-FailLog($job, [string]$why, [string]$err) {
+    try {
+        $dir = Join-Path $env:LOCALAPPDATA 'RecordingCompressor\logs'
+        [void][IO.Directory]::CreateDirectory($dir)
+        $log = Join-Path $dir ([IO.Path]::GetFileNameWithoutExtension($job.Item.Path) + '.txt')
+        $text = "File: $($job.Item.Path)`r`nWhen: $([DateTime]::Now)`r`nProblem: $why`r`nAttempt: $($job.Attempt)`r`n`r`nffmpeg $($job.Args)`r`n`r`n--- FFmpeg output ---`r`n$err"
+        [IO.File]::AppendAllText($log, $text + "`r`n`r`n==========`r`n`r`n")
+        $job.Item.LogPath = $log
+    } catch { }
+}
+
+function Complete-Job($job) {
+    $script:jobs.Remove($job)
+    $item = $job.Item
+    $code = $job.Proc.ExitCode
+    $err = ''
+    try { $err = $job.ErrTask.Result } catch { }
+    try { $job.Proc.Dispose() } catch { }
+
+    if ($code -ne 0) {
+        Remove-Temp $job.Tmp
+        Write-FailLog $job "FFmpeg exited with code $code" $err
+        if ($job.Attempt -lt 4) {
+            $item.Detail = 'Retrying with a more compatible setup…'
+            Launch-Job $item ($job.Attempt + 1)
+            return
+        }
+        $last = ($err -split "`n" | Where-Object { $_.Trim() } | Select-Object -Last 1)
+        Set-State $item 'Failed' 'Failed' $C_FAIL
+        $msg = if ($last) { "FFmpeg: $($last.Trim())" } else { "FFmpeg exited with code $code" }
+        $item.Detail = $msg + '  ·  double-click for the log'
+        $item.Progress = 0
+        return
+    }
+
+    # Verify before keeping
+    try {
+        $r = Probe-File $job.Tmp
+        $diff = [math]::Abs($r.Duration - $item.Duration)
+        if ($r.Audio -ne $item.AudioTracks -or ($item.Duration -gt 0 -and $diff -gt 1.5)) {
+            Remove-Temp $job.Tmp
+            $why = "Result had $($r.Audio) of $($item.AudioTracks) audio tracks, length off by $([math]::Round($diff,1))s"
+            Write-FailLog $job $why $err
+            if ($job.Attempt -lt 4) {
+                $item.Detail = 'Result didn''t match the original, retrying another way…'
+                Launch-Job $item ($job.Attempt + 1)
+                return
+            }
+            Set-State $item 'Failed' 'Check failed' $C_FAIL
+            $item.Detail = "$why. Discarded  ·  double-click for the log"
+            $item.Progress = 0
+            return
+        }
+        [IO.File]::Move($job.Tmp, $job.Out)
+    } catch {
+        Remove-Temp $job.Tmp
+        Set-State $item 'Failed' 'Failed' $C_FAIL
+        $item.Detail = "Couldn't finish: $($_.Exception.Message)"
+        return
+    }
+
+    $item.OutPath = $job.Out
+    $outSize = (New-Object IO.FileInfo $job.Out).Length
+    $script:savedBytes += ($item.Size - $outSize)
+    $pct = [math]::Round(100.0 - ([double]$outSize / [math]::Max([double]1, [double]$item.Size) * 100.0))
+    $item.Progress = 100
+    Set-State $item 'Done' "$pct% smaller" $C_DONE
+    $aacNote = if ($job.Attempt -eq 2 -or $job.Attempt -eq 4) { ' (as AAC)' } else { '' }
+    $item.Detail = "$(Fmt-Size $item.Size)  →  $(Fmt-Size $outSize)  ·  $($item.AudioTracks) audio tracks kept$aacNote"
+}
+
+function Fill-Slots {
+    while ($script:running -and $script:jobs.Count -lt [int]$script:cfg.Jobs) {
+        $next = $script:items | Where-Object { $_.State -eq 'Waiting' -or $_.State -eq 'Stopped' } | Select-Object -First 1
+        if (-not $next) { break }
+        if (-not $next.Probed) { Probe-Item $next; if ($next.State -eq 'Failed') { continue } }
+        $out = Get-OutPath $next
+        if ([IO.File]::Exists($out)) {
+            Set-State $next 'Skipped' 'Already done' $C_SKIP
+            $next.Progress = 100
+            $next.OutPath = $out
+            $next.Detail = "Already compressed: $out"
+            continue
+        }
+        Launch-Job $next 0
+    }
+    if ($script:running -and $script:jobs.Count -eq 0) { Finish-Run }
+}
+
+function Start-Run {
+    if (-not ($script:ffmpeg -and $script:ffprobe) -or $script:test) { return }
+    $pending = @($script:items | Where-Object { $_.State -eq 'Waiting' -or $_.State -eq 'Stopped' })
+    if ($pending.Count -eq 0) { return }
+    $script:running = $true
+    [RC.Native]::KeepAwake($true)
+    Update-Ui
+}
+
+function Stop-Run {
+    $script:running = $false
+    foreach ($job in @($script:jobs)) {
+        try { $job.Proc.Kill(); $job.Proc.WaitForExit(5000) | Out-Null } catch { }
+        try { $job.Proc.Dispose() } catch { }
+        Remove-Temp $job.Tmp
+        $it = $job.Item
+        Set-State $it 'Stopped' 'Stopped' $C_WAIT
+        $it.Progress = 0
+        $it.Detail = $it.BaseDetail
+    }
+    $script:jobs.Clear()
+    [RC.Native]::KeepAwake($false)
+    Update-Ui
+}
+
+function Finish-Run {
+    $script:running = $false
+    [RC.Native]::KeepAwake($false)
+    Update-Ui
+    try { [System.Media.SystemSounds]::Asterisk.Play() } catch { }
+    if (-not $window.IsActive) { $window.TaskbarItemInfo.ProgressState = 'Paused'; $window.TaskbarItemInfo.ProgressValue = 1 }
+}
+
+# ------------------------------------------------------------------ 20-second test
+$script:test = $null
+function Start-Hidden([string]$exe, [string]$arguments) {
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $exe; $psi.Arguments = $arguments
+    $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
+    $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
+    $p = [Diagnostics.Process]::Start($psi)
+    return @{ Proc = $p; Out = $p.StandardOutput.ReadToEndAsync(); Err = $p.StandardError.ReadToEndAsync() }
+}
+
+function Start-Test {
+    if ($script:running -or $script:test -or -not $script:ffmpeg) { return }
+    $item = $ui.Queue.SelectedItem
+    if (-not $item) { $item = $script:items | Where-Object { $_.State -ne 'Failed' } | Select-Object -First 1 }
+    if (-not $item) { [System.Windows.MessageBox]::Show('Add a recording first, then click Test.', 'Recording Compressor') | Out-Null; return }
+    if (-not $item.Probed) { Probe-Item $item }
+    if ($item.Duration -le 0) { return }
+    $len = [math]::Min(20, $item.Duration)
+    $dir = Join-Path $env:TEMP 'RecordingCompressor'
+    [void][IO.Directory]::CreateDirectory($dir)
+    $script:test = @{
+        Item = $item; Len = $len; Start = [math]::Max(0, $item.Duration / 2 - $len / 2)
+        Sample = (Join-Path $dir 'sample.mp4')
+        Compare = (Join-Path $dir ('Comparison ' + [DateTime]::Now.ToString('HH-mm-ss') + '.mp4'))
+        Phase = 'sample'; Attempt = 0; CmpAttempt = 0
+    }
+    Launch-TestSample
+    Update-Ui
+}
+
+function Fmt-Num([double]$v) { return $v.ToString('0.###', [Globalization.CultureInfo]::InvariantCulture) }
+
+function Launch-TestSample {
+    $t = $script:test
+    $gpu = $t.Attempt -eq 0
+    $hw = if ($gpu) { '-hwaccel cuda -hwaccel_output_format cuda -extra_hw_frames 40' } else { '' }
+    $a = "-hide_banner -nostdin -loglevel error -y $hw -ss $(Fmt-Num $t.Start) -i " + (Q $t.Item.Path) +
+         " -t $(Fmt-Num $t.Len) -map 0:v:0 " + (Get-EncodeArgs $gpu $gpu) + ' -an ' + (Q $t.Sample)
+    $r = Start-Hidden $script:ffmpeg $a
+    $t.Proc = $r.Proc; $t.Err = $r.Err
+}
+
+function Launch-TestCompare {
+    $t = $script:test
+    $enc = if ($t.CmpAttempt -eq 0) { '-c:v h264_nvenc -preset p4 -rc constqp -qp 12' } else { '-c:v libx264 -preset veryfast -crf 10' }
+    $filter = '[0:v]format=yuv420p,crop=iw/2:ih:0:0[l];[1:v]format=yuv420p,crop=iw/2:ih:iw/2:0[r];[l][r]hstack=inputs=2[v]'
+    $a = "-hide_banner -nostdin -loglevel error -y -ss $(Fmt-Num $t.Start) -i " + (Q $t.Item.Path) + ' -i ' + (Q $t.Sample) +
+         " -t $(Fmt-Num $t.Len) -filter_complex `"$filter`" -map [v] $enc -an " + (Q $t.Compare)
+    $r = Start-Hidden $script:ffmpeg $a
+    $t.Proc = $r.Proc; $t.Err = $r.Err
+}
+
+function Step-Test {
+    $t = $script:test
+    $code = $t.Proc.ExitCode
+    $err = ''
+    try { $err = $t.Err.Result } catch { }
+    try { $t.Proc.Dispose() } catch { }
+    $last = ($err -split "`n" | Where-Object { $_.Trim() } | Select-Object -Last 1)
+
+    if ($t.Phase -eq 'sample') {
+        if ($code -ne 0) {
+            if ($t.Attempt -eq 0) { $t.Attempt = 1; Launch-TestSample; return }
+            $script:test = $null; Update-Ui
+            [System.Windows.MessageBox]::Show("The test encode failed.`n`nFFmpeg: $last", 'Recording Compressor') | Out-Null
+            return
+        }
+        $t.Phase = 'compare'
+        Launch-TestCompare
+        Update-Ui
+        return
+    }
+
+    if ($code -ne 0 -and $t.CmpAttempt -eq 0) { $t.CmpAttempt = 1; Launch-TestCompare; return }
+    $script:test = $null
+    Update-Ui
+    if ($code -ne 0) {
+        [System.Windows.MessageBox]::Show("Couldn't build the comparison video.`n`nFFmpeg: $last", 'Recording Compressor') | Out-Null
+        return
+    }
+    $sampleBytes = (New-Object IO.FileInfo $t.Sample).Length
+    $projected = $sampleBytes / $t.Len * $t.Item.Duration
+    $pct = [math]::Round(100.0 - ($projected / [math]::Max([double]1, [double]$t.Item.Size) * 100.0))
+    $mbps = [math]::Round($sampleBytes * 8 / $t.Len / 1000000)
+    Start-Process -FilePath $t.Compare
+    [System.Windows.MessageBox]::Show(
+        "Playing a split-screen comparison of 20 seconds from the middle of $($t.Item.Name).`n`n" +
+        "LEFT half = original      RIGHT half = compressed`n`n" +
+        "At these settings the whole video would be about $(Fmt-Size $projected) (about $pct% smaller), video at ~$mbps Mbps.`n`n" +
+        "Pause on fast motion and grass to judge it. If it looks good, hit Start compressing.",
+        'Test result', 'OK', 'Information') | Out-Null
+}
+
+function Update-Ui {
+    $count = $script:items.Count
+    $ui.EmptyText.Visibility = if ($count -eq 0) { 'Visible' } else { 'Collapsed' }
+    $ready = [bool]($script:ffmpeg -and $script:ffprobe)
+    $hasPending = @($script:items | Where-Object { $_.State -eq 'Waiting' -or $_.State -eq 'Stopped' }).Count -gt 0
+    $ui.BtnClear.IsEnabled = (-not $script:running) -and $count -gt 0
+    $ui.RbOutNext.IsEnabled = -not $script:running; $ui.RbOutCustom.IsEnabled = -not $script:running
+    $busy = $script:running -or [bool]$script:test
+    foreach ($rb in 'RbMax','RbBal','RbFast','RbJ1','RbJ2','RbJ3','RbSmart','RbConst','RbHevc','RbAv1') { $ui[$rb].IsEnabled = -not $busy }
+    $ui.QualitySlider.IsEnabled = -not $busy
+    $ui.BtnTest.IsEnabled = $ready -and -not $busy -and $count -gt 0
+    $ui.BtnTest.Content = if ($script:test) { 'Testing…' } else { 'Test 20s' }
+
+    $finished = @($script:items | Where-Object { 'Done','Skipped','Failed' -contains $_.State }).Count
+    $frac = 0.0
+    foreach ($job in $script:jobs) { if ($job.Item.Duration -gt 0) { $frac += [math]::Min(1, $job.Time / $job.Item.Duration) } }
+    $overall = if ($count -gt 0) { ($finished + $frac) / $count } else { 0 }
+
+    if ($script:running) {
+        $ui.BtnStart.Content = 'Stop'
+        $ui.BtnStart.IsEnabled = $true
+        $ui.SummaryText.Text = "Compressing $($script:jobs.Count) at once  ·  $finished of $count done  ·  saved $(Fmt-Size $script:savedBytes)"
+        $ui.OverallBar.Value = $overall
+        $window.TaskbarItemInfo.ProgressState = 'Normal'
+        $window.TaskbarItemInfo.ProgressValue = $overall
+    } else {
+        $ui.BtnStart.Content = 'Start compressing'
+        $hasFailed = @($script:items | Where-Object { $_.State -eq 'Failed' }).Count -gt 0
+        $ui.BtnStart.IsEnabled = $ready -and ($hasPending -or $hasFailed) -and -not $script:test
+        [long]$total = 0; foreach ($i in $script:items) { $total += $i.Size }
+        if ($script:test) { $ui.SummaryText.Text = "Testing your settings on 20 seconds of $($script:test.Item.Name)…" }
+        elseif ($count -eq 0) { $ui.SummaryText.Text = 'Add some recordings to get started' }
+        elseif ($script:savedBytes -gt 0) { $ui.SummaryText.Text = "$count recordings  ·  saved $(Fmt-Size $script:savedBytes)" }
+        else { $ui.SummaryText.Text = "$count recordings  ·  $(Fmt-Size $total)" }
+        $ui.OverallBar.Value = $overall
+        if ($window.TaskbarItemInfo.ProgressState -ne 'Paused') { $window.TaskbarItemInfo.ProgressState = 'None' }
+    }
+}
+
+function Update-QualityLabel {
+    $cq = [int]$ui.QualitySlider.Value
+    $desc = if ($cq -le 19) { 'Near-lossless · big files' }
+            elseif ($cq -le 23) { 'Visually lossless (recommended)' }
+            elseif ($cq -le 26) { 'Great · smaller files' }
+            else { 'Good · smallest files' }
+    $ui.QualityLabel.Text = "Quality $cq  ·  $desc"
+}
+
+function Update-OutText {
+    if ($script:cfg.OutDir) { $ui.OutPathText.Text = $script:cfg.OutDir }
+    else { $ui.OutPathText.Text = 'A "Compressed" folder next to each recording' }
+}
+
+# ------------------------------------------------------------------ updates
+$script:exePath = $env:RC_EXE
+$script:appVersion = [version]'0.0'
+if ($script:exePath -and [IO.File]::Exists($script:exePath)) {
+    try { $script:appVersion = [version]([Diagnostics.FileVersionInfo]::GetVersionInfo($script:exePath).FileVersion) } catch { }
+    try { if ([IO.File]::Exists($script:exePath + '.old')) { [IO.File]::Delete($script:exePath + '.old') } } catch { }
+} else { $script:exePath = $null }
+$script:update = $null
+$script:nextUpdateCheck = [DateTime]::MinValue
+
+function Get-DownloadsDir {
+    try {
+        $p = (New-Object -ComObject Shell.Application).NameSpace('shell:Downloads').Self.Path
+        if ($p -and [IO.Directory]::Exists($p)) { return $p }
+    } catch { }
+    return (Join-Path $env:USERPROFILE 'Downloads')
+}
+
+$script:ghRepo = 'astro-paanda/recording-compressor'
+
+function Find-GitHubUpdate {
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        $req = [Net.HttpWebRequest]::Create("https://api.github.com/repos/$($script:ghRepo)/releases/latest")
+        $req.UserAgent = 'RecordingCompressor'; $req.Accept = 'application/vnd.github+json'; $req.Timeout = 6000
+        $resp = $req.GetResponse()
+        try { $json = (New-Object IO.StreamReader($resp.GetResponseStream())).ReadToEnd() } finally { $resp.Close() }
+        $rel = $json | ConvertFrom-Json
+        $v = [version](([string]$rel.tag_name).TrimStart('v', 'V'))
+        if ($v -le $script:appVersion) { return $null }
+        $asset = $rel.assets | Where-Object { $_.name -like '*.zip' } | Select-Object -First 1
+        if (-not $asset) { return $null }
+        $title = if ($rel.name) { [string]$rel.name } else { "Version $(Fmt-Ver $v)" }
+        return @{ Version = $v; Url = [string]$asset.browser_download_url; Title = $title; Source = 'GitHub' }
+    } catch { return $null }
+}
+
+function Get-ExeFromZip([string]$zip, [string]$dir) {
+    [void][IO.Directory]::CreateDirectory($dir)
+    $z = [IO.Compression.ZipFile]::OpenRead($zip)
+    try {
+        $entry = $z.Entries | Where-Object { $_.Name -ieq 'RecordingCompressor.exe' } | Select-Object -First 1
+        if (-not $entry) { return $null }
+        $exe = Join-Path $dir 'RecordingCompressor.exe'
+        [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $exe, $true)
+        return $exe
+    } finally { $z.Dispose() }
+}
+
+function Find-Update {
+    if (-not $script:exePath) { return $null }
+    $gh = Find-GitHubUpdate
+    if ($gh) { return $gh }
+    $dl = Get-DownloadsDir
+    if (-not [IO.Directory]::Exists($dl)) { return $null }
+    $stage = Join-Path $env:LOCALAPPDATA 'RecordingCompressor\update'
+    $best = $null
+    foreach ($f in [IO.Directory]::GetFiles($dl, 'RecordingCompressor*')) {
+        $ext = [IO.Path]::GetExtension($f).ToLower()
+        $exe = $null
+        try {
+            if ($ext -eq '.exe') {
+                $exe = $f
+            } elseif ($ext -eq '.zip') {
+                $z = [IO.Compression.ZipFile]::OpenRead($f)
+                try {
+                    $entry = $z.Entries | Where-Object { $_.Name -ieq 'RecordingCompressor.exe' } | Select-Object -First 1
+                    if ($entry) {
+                        $dir = Join-Path $stage ([IO.Path]::GetFileNameWithoutExtension($f))
+                        [void][IO.Directory]::CreateDirectory($dir)
+                        $exe = Join-Path $dir 'RecordingCompressor.exe'
+                        [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $exe, $true)
+                    }
+                } finally { $z.Dispose() }
+            }
+            if (-not $exe) { continue }
+            $v = [version]([Diagnostics.FileVersionInfo]::GetVersionInfo($exe).FileVersion)
+            if ($v -gt $script:appVersion -and (-not $best -or $v -gt $best.Version)) {
+                $best = @{ Version = $v; Exe = $exe; Source = $f }
+            }
+        } catch { }
+    }
+    return $best
+}
+
+function Fmt-Ver($v) { return "$($v.Major).$($v.Minor)" + $(if ($v.Build -gt 0) { ".$($v.Build)" } else { '' }) }
+
+function Check-Updates([bool]$manual) {
+    $script:nextUpdateCheck = [DateTime]::Now.AddMinutes(30)
+    $script:update = Find-Update
+    if ($script:update) {
+        $ui.UpdateText.Text = if ($script:update.Source -eq 'GitHub') {
+            "Update available: $($script:update.Title) (you have $(Fmt-Ver $script:appVersion))."
+        } else {
+            "Version $(Fmt-Ver $script:update.Version) is in your Downloads folder (you have $(Fmt-Ver $script:appVersion))."
+        }
+        $ui.UpdateBanner.Visibility = 'Visible'
+    } else {
+        $ui.UpdateBanner.Visibility = 'Collapsed'
+        if ($manual) {
+            $msg = if ($script:exePath) {
+                "You're on the latest version ($(Fmt-Ver $script:appVersion))."
+            } else { 'Updates only work when the app is opened from RecordingCompressor.exe.' }
+            [System.Windows.MessageBox]::Show($msg, 'Recording Compressor') | Out-Null
+        }
+    }
+}
+
+function Install-Update {
+    if (-not $script:update) { return }
+    if ($script:running -or $script:test) {
+        [System.Windows.MessageBox]::Show('Stop or finish the current compressing first, then install the update.', 'Recording Compressor') | Out-Null
+        return
+    }
+    if ($script:update.Source -eq 'GitHub' -and -not $script:update.Exe) {
+        try {
+            $ui.UpdateText.Text = 'Downloading the update…'
+            [System.Windows.Forms.Application]::DoEvents()
+            $dir = Join-Path $env:LOCALAPPDATA ('RecordingCompressor\update\' + (Fmt-Ver $script:update.Version))
+            [void][IO.Directory]::CreateDirectory($dir)
+            $zip = Join-Path $dir 'RecordingCompressor.zip'
+            $wc = New-Object Net.WebClient
+            $wc.Headers.Add('User-Agent', 'RecordingCompressor')
+            $wc.DownloadFile($script:update.Url, $zip)
+            $newExe = Get-ExeFromZip $zip $dir
+            if (-not $newExe) { throw 'The download did not contain RecordingCompressor.exe' }
+            $got = [version]([Diagnostics.FileVersionInfo]::GetVersionInfo($newExe).FileVersion)
+            if ($got -le $script:appVersion) { throw "The download is version $(Fmt-Ver $got), not newer" }
+            $script:update.Exe = $newExe
+        } catch {
+            $ui.UpdateText.Text = "Update available: $($script:update.Title)"
+            [System.Windows.MessageBox]::Show("Couldn't download the update: $($_.Exception.Message)", 'Recording Compressor') | Out-Null
+            return
+        }
+    }
+    $exe = $script:exePath; $old = $exe + '.old'
+    try {
+        if ([IO.File]::Exists($old)) { [IO.File]::Delete($old) }
+        [IO.File]::Move($exe, $old)
+        [IO.File]::Copy($script:update.Exe, $exe, $true)
+    } catch {
+        try { if (-not [IO.File]::Exists($exe) -and [IO.File]::Exists($old)) { [IO.File]::Move($old, $exe) } } catch { }
+        [System.Windows.MessageBox]::Show("Couldn't install the update: $($_.Exception.Message)", 'Recording Compressor') | Out-Null
+        return
+    }
+    Save-Settings
+    Start-Process -FilePath $exe
+    $window.Close()
+}
+
+# ------------------------------------------------------------------ timer loop
+$script:tickError = $false
+$timer = New-Object System.Windows.Threading.DispatcherTimer
+$timer.Interval = [TimeSpan]::FromMilliseconds(250)
+$timer.Add_Tick({
+    try {
+        if ($script:installProc -and $script:installProc.HasExited) {
+            $script:installProc = $null
+            Refresh-Tools
+            if ($ui.Banner.Visibility -eq 'Visible') {
+                $ui.BannerText.Text = "FFmpeg still wasn't found. If the installer finished, close and reopen this app."
+                $ui.BtnInstall.IsEnabled = $true
+            }
+        }
+
+        if ($script:cfg.WatchDir -and $script:ffmpeg -and [DateTime]::Now -ge $script:nextScan) { Scan-Watch }
+
+        # Read file details one per tick, so the window never freezes
+        if ($script:ffprobe) {
+            $unprobed = $script:items | Where-Object { -not $_.Probed -and $_.State -eq 'Waiting' } | Select-Object -First 1
+            if ($unprobed) { Probe-Item $unprobed; Update-Ui }
+        }
+
+        if ($script:test -and $script:test.Proc.HasExited) { Step-Test }
+        if (-not $script:running -and [DateTime]::Now -ge $script:nextUpdateCheck) { Check-Updates $false }
+
+        if (-not $script:running) { return }
+
+        foreach ($job in @($script:jobs)) {
+            while ($job.OutTask -and $job.OutTask.IsCompleted) {
+                $line = $job.OutTask.Result
+                if ($null -eq $line) { $job.OutTask = $null; break }
+                if ($line -match '^out_time_us=(\d+)') { $job.Time = [double]$matches[1] / 1000000 }
+                elseif ($line -match '^speed=\s*([\d.]+)x') { $job.Speed = [double]::Parse($matches[1], [Globalization.CultureInfo]::InvariantCulture) }
+                $job.OutTask = $job.Proc.StandardOutput.ReadLineAsync()
+            }
+            $item = $job.Item
+            if ($item.Duration -gt 0) {
+                $pct = [math]::Min(100, $job.Time / $item.Duration * 100)
+                $item.Progress = $pct
+                $item.Status = ('{0:N0}%' -f $pct)
+                if ($job.Speed -gt 0) {
+                    $left = ($item.Duration - $job.Time) / $job.Speed
+                    $item.Detail = ('{0:N1}x speed  ·  about {1} left  ·  {2}' -f $job.Speed, (Fmt-Time $left), $item.BaseDetail)
+                }
+            }
+            if ($job.Proc.HasExited -and -not $job.OutTask) { Complete-Job $job }
+        }
+        Fill-Slots
+        Update-Ui
+    } catch {
+        if (-not $script:tickError) {
+            $script:tickError = $true
+            Stop-Run
+            Show-Error $_
+            $script:tickError = $false
+        }
+    }
+})
+
+# ------------------------------------------------------------------ events
+function Safe([scriptblock]$sb) { try { & $sb } catch { Show-Error $_ } }
+
+$window.Add_SourceInitialized({
+    $h = (New-Object System.Windows.Interop.WindowInteropHelper $window).Handle
+    [RC.Native]::DarkTitleBar($h, 0x001A1616)
+})
+$window.Add_Activated({
+    if ($window.TaskbarItemInfo.ProgressState -eq 'Paused') { $window.TaskbarItemInfo.ProgressState = 'None' }
+})
+
+$window.Add_DragOver({ param($s, $e)
+    if ($e.Data.GetDataPresent([Windows.DataFormats]::FileDrop)) { $e.Effects = 'Copy' } else { $e.Effects = 'None' }
+    $e.Handled = $true
+})
+$window.Add_DragEnter({ $ui.DropRect.Stroke = '#7C5CFF' })
+$window.Add_DragLeave({ $ui.DropRect.Stroke = '#3A3A46' })
+$window.Add_Drop({ param($s, $e)
+    $ui.DropRect.Stroke = '#3A3A46'
+    Safe { Add-Paths ([string[]]$e.Data.GetData([Windows.DataFormats]::FileDrop)) }
+})
+
+$ui.BtnAddFiles.Add_Click({ Safe {
+    $dlg = New-Object Microsoft.Win32.OpenFileDialog
+    $dlg.Multiselect = $true
+    $dlg.Filter = 'Video recordings|*.mp4;*.mkv;*.mov;*.flv|All files|*.*'
+    if ($dlg.ShowDialog($window)) { Add-Paths $dlg.FileNames }
+} })
+$ui.BtnAddFolder.Add_Click({ Safe {
+    $dlg = New-Object System.Windows.Forms.FolderBrowserDialog
+    $dlg.Description = 'Choose a folder of recordings'
+    if ($dlg.ShowDialog() -eq 'OK') { Add-Paths @($dlg.SelectedPath) }
+} })
+
+$ui.QualitySlider.Value = $script:cfg.CQ
+Update-QualityLabel
+$ui.QualitySlider.Add_ValueChanged({ $script:cfg.CQ = [int]$ui.QualitySlider.Value; Update-QualityLabel; Save-Settings })
+
+if ($script:cfg.Codec -eq 'av1') { $ui.RbAv1.IsChecked = $true } else { $ui.RbHevc.IsChecked = $true }
+$ui.RbHevc.Add_Checked({ $script:cfg.Codec = 'hevc'; Save-Settings })
+$ui.RbAv1.Add_Checked({ $script:cfg.Codec = 'av1'; Save-Settings })
+
+switch ($script:cfg.Speed) { 'max' { $ui.RbMax.IsChecked = $true } 'fast' { $ui.RbFast.IsChecked = $true } default { $ui.RbBal.IsChecked = $true } }
+$ui.RbMax.Add_Checked({ $script:cfg.Speed = 'max'; Save-Settings })
+$ui.RbBal.Add_Checked({ $script:cfg.Speed = 'balanced'; Save-Settings })
+$ui.RbFast.Add_Checked({ $script:cfg.Speed = 'fast'; Save-Settings })
+
+$ui["RbJ$([int]$script:cfg.Jobs)"].IsChecked = $true
+$ui.RbJ1.Add_Checked({ $script:cfg.Jobs = 1; Save-Settings })
+$ui.RbJ2.Add_Checked({ $script:cfg.Jobs = 2; Save-Settings })
+$ui.RbJ3.Add_Checked({ $script:cfg.Jobs = 3; Save-Settings })
+
+if ($script:cfg.OutDir) { $ui.RbOutCustom.IsChecked = $true } else { $ui.RbOutNext.IsChecked = $true }
+Update-OutText
+$ui.RbOutNext.Add_Click({ $script:cfg.OutDir = ''; Update-OutText; Save-Settings })
+$ui.RbOutCustom.Add_Click({ Safe {
+    $dlg = New-Object System.Windows.Forms.FolderBrowserDialog
+    $dlg.Description = 'Where should compressed videos go?'
+    if ($dlg.ShowDialog() -eq 'OK') { $script:cfg.OutDir = $dlg.SelectedPath }
+    elseif (-not $script:cfg.OutDir) { $ui.RbOutNext.IsChecked = $true }
+    Update-OutText; Save-Settings
+} })
+
+Update-WatchUi
+$ui.BtnWatch.Add_Click({ Safe {
+    $dlg = New-Object System.Windows.Forms.FolderBrowserDialog
+    $dlg.Description = 'Folder to compress automatically (subfolders included)'
+    if ($script:cfg.WatchDir) { $dlg.SelectedPath = $script:cfg.WatchDir }
+    if ($dlg.ShowDialog() -eq 'OK') {
+        $script:cfg.WatchDir = $dlg.SelectedPath
+        Save-Settings; Update-WatchUi
+        if ($script:ffmpeg) { Scan-Watch }
+    }
+} })
+$ui.BtnWatchOff.Add_Click({ $script:cfg.WatchDir = ''; Save-Settings; Update-WatchUi })
+
+switch ($script:cfg.Mode) { 'constant' { $ui.RbConst.IsChecked = $true } default { $ui.RbSmart.IsChecked = $true } }
+$ui.RbSmart.Add_Checked({ $script:cfg.Mode = 'smart'; Save-Settings })
+$ui.RbConst.Add_Checked({ $script:cfg.Mode = 'constant'; Save-Settings })
+$ui.BtnTest.Add_Click({ Safe { Start-Test } })
+$ui.VersionText.Text = if ($script:exePath) { "Version $(Fmt-Ver $script:appVersion)" } else { 'Version (dev)' }
+$ui.BtnUpdates.Add_Click({ Safe { Check-Updates $true } })
+$ui.BtnInstallUpdate.Add_Click({ Safe { Install-Update } })
+
+$ui.BtnStart.Add_Click({ Safe {
+    if ($script:running) { Stop-Run; return }
+    # A manual Start also retries anything that failed before
+    foreach ($i in $script:items) { if ($i.State -eq 'Failed') { Set-State $i 'Waiting' 'Queued' $C_WAIT; $i.Progress = 0; $i.Detail = $i.BaseDetail; $i.Probed = $false } }
+    Update-Ui
+    Start-Run
+} })
+$ui.BtnClear.Add_Click({ Safe { if (-not $script:running) { $script:items.Clear(); $script:savedBytes = 0; Update-Ui } } })
+
+$ui.BtnInstall.Add_Click({ Safe {
+    try {
+        $script:installProc = Start-Process winget -ArgumentList 'install --id Gyan.FFmpeg -e --accept-source-agreements --accept-package-agreements' -PassThru
+        $ui.BtnInstall.IsEnabled = $false
+        $ui.BannerText.Text = 'Installing FFmpeg… a window shows the progress. This banner disappears when it finishes.'
+    } catch {
+        $ui.BannerText.Text = "Couldn't start the installer. Open a terminal and run:  winget install Gyan.FFmpeg   then reopen this app."
+    }
+} })
+
+$ui.Queue.Add_MouseDoubleClick({ Safe {
+    $item = $ui.Queue.SelectedItem
+    if (-not $item) { return }
+    if ($item.State -eq 'Failed' -and $item.LogPath -and [IO.File]::Exists($item.LogPath)) { Start-Process notepad.exe -ArgumentList (Q $item.LogPath); return }
+    $target = $item.Path
+    if (($item.State -eq 'Done' -or $item.State -eq 'Skipped') -and $item.OutPath) { $target = $item.OutPath }
+    if ([IO.File]::Exists($target)) { Start-Process explorer.exe -ArgumentList ('/select,' + (Q $target)) }
+} })
+
+$window.Add_Closing({ param($s, $e)
+    if ($script:running) {
+        $r = [System.Windows.MessageBox]::Show('A video is still compressing. Stop and close?', 'Recording Compressor', 'YesNo', 'Question')
+        if ($r -ne 'Yes') { $e.Cancel = $true; return }
+        Stop-Run
+    }
+    if ($script:test) { try { $script:test.Proc.Kill() } catch { } }
+    Save-Settings
+})
+
+# ------------------------------------------------------------------ go
+Refresh-Tools
+$timer.Start()
+$ErrorActionPreference = 'Continue'
+$window.ShowDialog() | Out-Null
+$timer.Stop()
+[RC.Native]::KeepAwake($false)
+
+} catch {
+    Show-Error $_
+}
