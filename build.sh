@@ -6,9 +6,11 @@ VERSION="$(tr -d '[:space:]' < VERSION)"
 mkdir -p build dist
 sed "s/@VERSION@/${VERSION}.0/g" src/Launcher.cs > build/Launcher.cs
 cp src/RecordingCompressor.ps1 src/icon.ico build/
+FONT_RES=()
+for f in src/fonts/*; do FONT_RES+=("-resource:../$f,fonts/$(basename "$f")"); done
 ( cd build && mcs -target:winexe -platform:x64 -sdk:4.8 -optimize+ -out:RecordingCompressor.exe \
     -win32icon:icon.ico -r:System.Windows.Forms.dll \
-    -resource:RecordingCompressor.ps1,RecordingCompressor.ps1 -resource:icon.ico,icon.ico Launcher.cs )
+    -resource:RecordingCompressor.ps1,RecordingCompressor.ps1 -resource:icon.ico,icon.ico "${FONT_RES[@]}" Launcher.cs )
 rm -f dist/RecordingCompressor.zip
 ( cd build && python3 -c "import zipfile; z=zipfile.ZipFile('../dist/RecordingCompressor.zip','w',zipfile.ZIP_DEFLATED); z.write('RecordingCompressor.exe'); z.close()" )
 echo "Built dist/RecordingCompressor.zip (version $VERSION)"

@@ -24,6 +24,13 @@ static class Program {
             string script = Path.Combine(dir, "RecordingCompressor.ps1");
             Extract("RecordingCompressor.ps1", script);
             Extract("icon.ico", Path.Combine(dir, "icon.ico"));
+            string fonts = Path.Combine(dir, "fonts");
+            Directory.CreateDirectory(fonts);
+            foreach (string name in Assembly.GetExecutingAssembly().GetManifestResourceNames()) {
+                if (name.StartsWith("fonts/")) {
+                    try { Extract(name, Path.Combine(fonts, name.Substring(6))); } catch (IOException) { /* in use by a running copy: it's the same file */ }
+                }
+            }
 
             string ps = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"WindowsPowerShell\v1.0\powershell.exe");
             ProcessStartInfo psi = new ProcessStartInfo(ps,

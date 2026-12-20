@@ -1,3 +1,7 @@
-- Updates now come straight from GitHub: the app checks for new releases on its own and installs them with one click
-- MKV fix: every audio track is mapped explicitly, files are scanned deeper, and a file that doesn't match is retried instead of discarded
-- Failed files keep a log (double-click to open), and Start retries anything that failed
+**New look, matched to Ricochet**
+
+- Same warm near-black greys, single blue accent, Inter type and JetBrains Mono numbers as the Ricochet panel
+- Settings are segmented pickers in a dark well, with a soft white thumb under what's picked
+- The quality slider is Ricochet's play rail: white fill and white knob
+- Start, Test and Clear live in a floating dock along the bottom
+- New icon in Ricochet's style
