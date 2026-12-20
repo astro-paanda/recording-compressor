@@ -1,3 +1,2 @@
-- Fixes the app not opening ("Add value to dictionary ... threw an exception") after the Ricochet restyle
-- New, more modern icon: a rounded blue tile with a play symbol being squeezed from both sides, with a simpler version at small sizes so it stays crisp in the taskbar
-- Every build now checks the window layout for this kind of mistake before it can be released
+- New icon that matches Ricochet's: the same flat blue tile and corners, with a white glyph built the same way (a see-through thin bar with two bold chevrons pressing in on it)
+- Includes 1.4.1's fix for the app not opening
