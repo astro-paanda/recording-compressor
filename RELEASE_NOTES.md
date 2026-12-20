@@ -1,0 +1,3 @@
+- Updates now come straight from GitHub: the app checks for new releases on its own and installs them with one click
+- MKV fix: every audio track is mapped explicitly, files are scanned deeper, and a file that doesn't match is retried instead of discarded
+- Failed files keep a log (double-click to open), and Start retries anything that failed

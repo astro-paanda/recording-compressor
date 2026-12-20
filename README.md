@@ -24,9 +24,11 @@ Requires Windows 10/11 and an NVIDIA GPU with NVENC (AV1 needs RTX 40-series or 
 
 ## Releasing a new version
 
-1. Bump `VERSION`.
-2. Run `./build.sh`, which produces `dist/RecordingCompressor.zip`.
-3. Create a GitHub release tagged `v<VERSION>` with that zip attached. Installed copies pick it up on their next update check.
+1. Make the changes, write what changed in `RELEASE_NOTES.md`, and bump `VERSION`.
+2. Push to `main`. The **Release** workflow builds `RecordingCompressor.zip` and publishes release `v<VERSION>`.
+3. Installed copies pick it up on their next update check (at launch, every 30 minutes, or via **Check for updates**).
+
+To build locally instead, run `./build.sh` (needs `mono-mcs` and `mono-devel`).
 
 ## How it's built
 
