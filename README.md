@@ -2,7 +2,7 @@
 
 <img src="src/icon.png" width="96" align="right">
 
-A small Windows app that shrinks OBS gameplay recordings with an NVIDIA RTX GPU (NVENC) while keeping **every audio track** and never touching the originals.
+A small Windows app that shrinks OBS gameplay recordings with your GPU's video encoder while keeping **every audio track** and never touching the originals.
 
 ## Features
 
@@ -17,11 +17,22 @@ A small Windows app that shrinks OBS gameplay recordings with an NVIDIA RTX GPU 
 
 ## Install
 
-1. Download `RecordingCompressor.zip` from the [latest release](../../releases/latest) and extract it.
-2. Run `RecordingCompressor.exe`. If Windows shows "Windows protected your PC", choose **More info → Run anyway** (the app isn't code-signed).
+1. Download `RecordingCompressor.zip` from the [latest release](../../releases/latest) and run `RecordingCompressor.exe` from it. If Windows shows "Windows protected your PC", choose **More info → Run anyway** (the app isn't code-signed).
+2. On first run it installs itself to `%LOCALAPPDATA%\Programs\RecordingCompressor` and adds Start menu and desktop shortcuts. Use those from then on.
 3. If FFmpeg isn't installed, click **Install FFmpeg** in the app (uses `winget install Gyan.FFmpeg`).
 
-Requires Windows 10/11 and an NVIDIA GPU with NVENC (AV1 needs RTX 40-series or newer).
+## Hardware
+
+On first launch the app runs a tiny test encode for each option and only offers what works (results are cached until the graphics card or FFmpeg changes):
+
+| Encoder | HEVC | AV1 |
+|---|---|---|
+| NVIDIA RTX 20 / GTX 16 and newer | 10-bit, all features | RTX 40 / 50 |
+| NVIDIA GTX 10 | 10-bit, no B-frames | no |
+| Older NVIDIA | 8-bit HEVC or H.264 | no |
+| AMD Radeon (AMF) | where supported | RX 7000 and newer |
+| Intel Arc / Intel graphics (Quick Sync) | where supported | Arc and newer |
+| CPU (x265 / SVT-AV1) | always | always (slow) |
 
 ## Releasing a new version
 

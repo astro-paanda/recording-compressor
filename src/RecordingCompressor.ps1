@@ -272,7 +272,7 @@ namespace RC {
         <Image x:Name="LogoImage" Width="28" Height="28" Margin="0,0,10,0" VerticalAlignment="Center"/>
         <StackPanel VerticalAlignment="Center">
           <TextBlock Text="Recording Compressor" FontSize="16" FontWeight="SemiBold" Foreground="{StaticResource Text}"/>
-          <TextBlock Text="NVENC  ·  every audio track kept  ·  originals never touched" FontSize="11.5" Foreground="{StaticResource Faint}" Margin="0,1,0,0"/>
+          <TextBlock Text="Hardware-accelerated  ·  every audio track kept  ·  originals never touched" FontSize="11.5" Foreground="{StaticResource Faint}" Margin="0,1,0,0"/>
         </StackPanel>
       </StackPanel>
     </DockPanel>
@@ -320,7 +320,14 @@ namespace RC {
           <TextBlock Text="Higher quality" Foreground="{StaticResource Faint}" FontSize="11"/>
         </DockPanel>
 
-        <WrapPanel Margin="0,16,0,0">
+        <StackPanel Margin="0,16,0,0">
+          <TextBlock Text="Encoder" Style="{StaticResource Label}"/>
+          <StackPanel Orientation="Horizontal">
+            <Border Style="{StaticResource Well}" MinHeight="36"><StackPanel x:Name="EngineList" Orientation="Horizontal"/></Border>
+            <TextBlock x:Name="EngineInfo" Foreground="{StaticResource Faint}" FontSize="11.5" VerticalAlignment="Center" Margin="12,0,0,0" TextTrimming="CharacterEllipsis"/>
+          </StackPanel>
+        </StackPanel>
+        <WrapPanel Margin="0,14,0,0">
           <StackPanel Margin="0,0,22,12">
             <TextBlock Text="Format" Style="{StaticResource Label}"/>
             <Border Style="{StaticResource Well}">
@@ -471,7 +478,7 @@ if ([IO.File]::Exists((Join-Path $fontDir 'RCInter-Regular.ttf'))) {
 $ui = @{}
 foreach ($n in 'Banner','BannerText','BtnInstall','DropRect','BtnAddFiles','BtnAddFolder','QualityLabel','QualitySlider',
                'RbHevc','RbAv1','RbOutNext','RbOutCustom','OutPathText','Queue','EmptyText','SummaryText','OverallBar',
-               'BtnClear','BtnStart','RbMax','RbBal','RbFast','RbJ1','RbJ2','RbJ3','BtnWatch','BtnWatchOff','WatchText','RbSmart','RbConst','BtnTest','BtnUpdates','VersionText','UpdateBanner','UpdateText','BtnInstallUpdate','LogoImage') {
+               'BtnClear','BtnStart','RbMax','RbBal','RbFast','RbJ1','RbJ2','RbJ3','BtnWatch','BtnWatchOff','WatchText','RbSmart','RbConst','BtnTest','BtnUpdates','VersionText','UpdateBanner','UpdateText','BtnInstallUpdate','LogoImage','EngineList','EngineInfo') {
     $ui[$n] = $window.FindName($n)
 }
 $window.TaskbarItemInfo = New-Object System.Windows.Shell.TaskbarItemInfo
@@ -492,7 +499,7 @@ $script:ffmpeg = $null; $script:ffprobe = $null
 # ------------------------------------------------------------------ settings
 $settingsDir  = Join-Path $env:APPDATA 'RecordingCompressor'
 $settingsFile = Join-Path $settingsDir 'settings.json'
-$script:cfg = @{ CQ = 22; Codec = 'hevc'; OutDir = ''; Speed = 'balanced'; Jobs = 2; WatchDir = ''; Mode = 'smart' }
+$script:cfg = @{ CQ = 22; Codec = 'hevc'; OutDir = ''; Speed = 'balanced'; Jobs = 2; WatchDir = ''; Mode = 'smart'; Engine = ''; HwSig = ''; HwProbes = @{} }
 if ([IO.File]::Exists($settingsFile)) {
     try {
         $j = [IO.File]::ReadAllText($settingsFile) | ConvertFrom-Json
@@ -500,6 +507,9 @@ if ([IO.File]::Exists($settingsFile)) {
         if ($j.Codec) { $script:cfg.Codec = [string]$j.Codec }
         if ($j.Speed) { $script:cfg.Speed = [string]$j.Speed }
         if ($j.Mode) { $script:cfg.Mode = [string]$j.Mode }
+        if ($j.Engine) { $script:cfg.Engine = [string]$j.Engine }
+        if ($j.HwSig) { $script:cfg.HwSig = [string]$j.HwSig }
+        if ($j.HwProbes) { $h = @{}; foreach ($pp in $j.HwProbes.PSObject.Properties) { $h[$pp.Name] = [bool]$pp.Value }; $script:cfg.HwProbes = $h }
         if ($j.Jobs) { $script:cfg.Jobs = [math]::Min(3, [math]::Max(1, [int]$j.Jobs)) }
         if ($j.WatchDir -and [IO.Directory]::Exists([string]$j.WatchDir)) { $script:cfg.WatchDir = [string]$j.WatchDir }
         if ($j.OutDir -and [IO.Directory]::Exists([string]$j.OutDir)) { $script:cfg.OutDir = [string]$j.OutDir }
@@ -550,6 +560,7 @@ function Refresh-Tools {
     $script:caps = @{}
     if ($script:ffmpeg -and $script:ffprobe) {
         $ui.Banner.Visibility = 'Collapsed'
+        if (-not $script:hwReady -and $script:probeQueue.Count -eq 0) { Start-HardwareProbe }
     } else {
         $ui.Banner.Visibility = 'Visible'
     }
@@ -704,7 +715,7 @@ function Run-Exit([string]$exe, [string]$arguments) {
     $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
     $p = [Diagnostics.Process]::Start($psi)
     $null = $p.StandardOutput.ReadToEndAsync(); $null = $p.StandardError.ReadToEndAsync()
-    if (-not $p.WaitForExit(20000)) { try { $p.Kill() } catch { }; return 1 }
+    if (-not $p.WaitForExit(12000)) { try { $p.Kill() } catch { }; return 1 }
     return $p.ExitCode
 }
 
@@ -720,29 +731,213 @@ function Test-Cap([string]$codec, [string]$cap) {
     return $ok
 }
 
+# ------------------------------------------------------------------ hardware: which encoders this PC can really use
+# Every candidate is tried with a tiny test encode; only what works is offered. Results are cached until the
+# graphics cards, the drivers' FFmpeg or this list changes.
+$ProbeDefs = [ordered]@{
+    'nv_hevc_full' = '-pix_fmt p010le -c:v hevc_nvenc -preset p5 -tune hq -rc vbr -cq 22 -b:v 0 -bf 3 -b_ref_mode middle -spatial-aq 1 -temporal-aq 1'
+    'nv_hevc_10'   = '-pix_fmt p010le -c:v hevc_nvenc -preset p5 -rc vbr -cq 22 -b:v 0 -bf 0'
+    'nv_hevc_8'    = '-pix_fmt yuv420p -c:v hevc_nvenc -preset p5 -rc vbr -cq 22 -b:v 0 -bf 0'
+    'nv_h264'      = '-pix_fmt yuv420p -c:v h264_nvenc -preset p5 -rc vbr -cq 22 -b:v 0'
+    'nv_av1'       = '-pix_fmt p010le -c:v av1_nvenc -preset p5 -rc vbr -cq 22 -b:v 0'
+    'amf_hevc_10'  = '-pix_fmt p010le -c:v hevc_amf -rc cqp -qp_i 22 -qp_p 22'
+    'amf_hevc_8'   = '-pix_fmt yuv420p -c:v hevc_amf -rc cqp -qp_i 22 -qp_p 22'
+    'amf_h264'     = '-pix_fmt yuv420p -c:v h264_amf -rc cqp -qp_i 22 -qp_p 22'
+    'amf_av1_10'   = '-pix_fmt p010le -c:v av1_amf -rc cqp -qp_i 22 -qp_p 22'
+    'amf_av1_8'    = '-pix_fmt yuv420p -c:v av1_amf -rc cqp -qp_i 22 -qp_p 22'
+    'qsv_hevc_10'  = '-pix_fmt p010le -c:v hevc_qsv -global_quality 22'
+    'qsv_hevc_8'   = '-pix_fmt nv12 -c:v hevc_qsv -global_quality 22'
+    'qsv_h264'     = '-pix_fmt nv12 -c:v h264_qsv -global_quality 22'
+    'qsv_av1_10'   = '-pix_fmt p010le -c:v av1_qsv -global_quality 22'
+    'qsv_av1_8'    = '-pix_fmt nv12 -c:v av1_qsv -global_quality 22'
+    'cpu_x265_10'  = '-pix_fmt yuv420p10le -c:v libx265 -preset ultrafast -crf 22 -x265-params log-level=error'
+    'cpu_x264'     = '-pix_fmt yuv420p -c:v libx264 -preset ultrafast -crf 22'
+    'cpu_svtav1'   = '-pix_fmt yuv420p10le -c:v libsvtav1 -preset 12 -crf 30'
+}
+$script:gpuNames = @()
+try { $script:gpuNames = @(Get-CimInstance Win32_VideoController -ErrorAction Stop | ForEach-Object { [string]$_.Name } | Where-Object { $_ }) } catch { }
+$script:probes = @{}
+$script:probeQueue = New-Object System.Collections.Queue
+$script:hwReady = $false
+$script:engines = @()
+$script:eng = $null
+
+function Get-HwSig {
+    $len = 0; try { $len = (New-Object IO.FileInfo $script:ffmpeg).Length } catch { }
+    return "v1|$($script:ffmpeg)|$len|$($script:gpuNames -join ';')"
+}
+
+function Start-HardwareProbe {
+    if (-not $script:ffmpeg) { return }
+    $script:hwReady = $false; $script:probes = @{}; $script:probeQueue.Clear()
+    $sig = Get-HwSig
+    if ($script:cfg.HwSig -eq $sig -and $script:cfg.HwProbes -and $script:cfg.HwProbes.Count -gt 0) {
+        $script:probes = $script:cfg.HwProbes
+        Build-Engines
+        return
+    }
+    $names = ($script:gpuNames -join ' ').ToLower()
+    $any = -not $names
+    foreach ($k in $ProbeDefs.Keys) {
+        $vendor = $k.Split('_')[0]
+        if ($vendor -eq 'nv'  -and -not ($any -or $names -match 'nvidia|geforce|quadro|rtx')) { continue }
+        if ($vendor -eq 'amf' -and -not ($any -or $names -match 'amd|radeon')) { continue }
+        if ($vendor -eq 'qsv' -and -not ($any -or $names -match 'intel')) { continue }
+        $script:probeQueue.Enqueue($k)
+    }
+    $ui.EngineInfo.Text = 'Checking what your hardware can do…'
+    Update-Ui
+}
+
+function Step-HardwareProbe {
+    if ($script:hwReady -or $script:probeQueue.Count -eq 0) { return }
+    $k = $script:probeQueue.Dequeue()
+    $a = "-hide_banner -loglevel error -f lavfi -i testsrc2=s=640x360:r=30:d=0.2 $($ProbeDefs[$k]) -f null -"
+    $script:probes[$k] = ((Run-Exit $script:ffmpeg $a) -eq 0)
+    if ($script:probeQueue.Count -eq 0) {
+        $script:cfg.HwSig = Get-HwSig
+        $script:cfg.HwProbes = $script:probes
+        Save-Settings
+        Build-Engines
+    }
+}
+
+function Pick-Bits($p, [string]$ten, [string]$eight) {
+    if ($p[$ten]) { return 10 } elseif ($eight -and $p[$eight]) { return 8 } else { return 0 }
+}
+
+function Build-Engines {
+    $p = $script:probes
+    $list = New-Object System.Collections.ArrayList
+    function GpuName([string]$pattern, [string]$fallback) {
+        $n = $script:gpuNames | Where-Object { $_ -match $pattern } | Select-Object -First 1
+        if ($n) { return $n } else { return $fallback }
+    }
+    if ($p['nv_hevc_full'] -or $p['nv_hevc_10'] -or $p['nv_hevc_8'] -or $p['nv_h264']) {
+        $main = if ($p['nv_hevc_full']) { @{ Codec = 'hevc'; Bits = 10; BFrames = $true } }
+                elseif ($p['nv_hevc_10']) { @{ Codec = 'hevc'; Bits = 10; BFrames = $false } }
+                elseif ($p['nv_hevc_8']) { @{ Codec = 'hevc'; Bits = 8; BFrames = $false } }
+                else { @{ Codec = 'h264'; Bits = 8; BFrames = $false } }
+        [void]$list.Add(@{ Id = 'nvenc'; Short = 'NVIDIA'; Label = (GpuName 'nvidia|geforce|quadro|rtx' 'NVIDIA GPU'); Main = $main
+                           Av1 = @{ Ok = [bool]$p['nv_av1']; Bits = 10 } })
+    }
+    if ($p['amf_hevc_10'] -or $p['amf_hevc_8'] -or $p['amf_h264']) {
+        $hb = Pick-Bits $p 'amf_hevc_10' 'amf_hevc_8'
+        $main = if ($hb) { @{ Codec = 'hevc'; Bits = $hb } } else { @{ Codec = 'h264'; Bits = 8 } }
+        $ab = Pick-Bits $p 'amf_av1_10' 'amf_av1_8'
+        [void]$list.Add(@{ Id = 'amf'; Short = 'AMD'; Label = (GpuName 'amd|radeon' 'AMD GPU'); Main = $main; Av1 = @{ Ok = ($ab -gt 0); Bits = $ab } })
+    }
+    if ($p['qsv_hevc_10'] -or $p['qsv_hevc_8'] -or $p['qsv_h264']) {
+        $hb = Pick-Bits $p 'qsv_hevc_10' 'qsv_hevc_8'
+        $main = if ($hb) { @{ Codec = 'hevc'; Bits = $hb } } else { @{ Codec = 'h264'; Bits = 8 } }
+        $ab = Pick-Bits $p 'qsv_av1_10' 'qsv_av1_8'
+        [void]$list.Add(@{ Id = 'qsv'; Short = 'Intel'; Label = (GpuName 'intel' 'Intel graphics'); Main = $main; Av1 = @{ Ok = ($ab -gt 0); Bits = $ab } })
+    }
+    # The processor always works, just slower
+    $cpuMain = if ($p['cpu_x265_10'] -or -not $p.ContainsKey('cpu_x265_10')) { @{ Codec = 'hevc'; Bits = 10 } } else { @{ Codec = 'h264'; Bits = 8 } }
+    [void]$list.Add(@{ Id = 'cpu'; Short = 'CPU'; Label = 'Processor (no GPU, slower)'; Main = $cpuMain; Av1 = @{ Ok = [bool]$p['cpu_svtav1']; Bits = 10 } })
+    $script:engines = @($list)
+    $script:eng = $script:engines | Where-Object { $_.Id -eq $script:cfg.Engine } | Select-Object -First 1
+    if (-not $script:eng) { $script:eng = $script:engines[0] }
+    $script:hwReady = $true
+
+    # one pill per encoder that works here
+    $ui.EngineList.Children.Clear()
+    foreach ($e in $script:engines) {
+        $rb = New-Object System.Windows.Controls.RadioButton
+        $rb.GroupName = 'engine'; $rb.Content = $e.Short; $rb.Tag = $e.Id
+        $rb.Style = $window.FindResource('Seg')
+        $rb.ToolTip = $e.Label
+        $rb.IsChecked = ($e.Id -eq $script:eng.Id)
+        $rb.Add_Checked({ param($s, $ev)
+            $script:eng = $script:engines | Where-Object { $_.Id -eq $s.Tag } | Select-Object -First 1
+            $script:cfg.Engine = $script:eng.Id; $script:caps = @{}
+            Save-Settings; Update-EngineUi; Update-Ui
+        })
+        [void]$ui.EngineList.Children.Add($rb)
+    }
+    Update-EngineUi
+    Update-Ui
+}
+
+function Update-EngineUi {
+    $e = $script:eng
+    if (-not $e) { return }
+    $mainName = if ($e.Main.Codec -eq 'hevc') { "HEVC $($e.Main.Bits)-bit" } else { 'H.264' }
+    $av1 = if ($e.Av1.Ok) { "AV1 $($e.Av1.Bits)-bit" } else { 'no AV1' }
+    $ui.EngineInfo.Text = "$($e.Label)  ·  $mainName  ·  $av1"
+    $ui.RbHevc.Content = if ($e.Main.Codec -eq 'hevc') { 'HEVC · Premiere' } else { 'H.264 · Premiere' }
+    if (-not $e.Av1.Ok -and $ui.RbAv1.IsChecked) { $ui.RbHevc.IsChecked = $true }
+    if ($e.Id -eq 'cpu' -and [int]$script:cfg.Jobs -gt 1) { $ui.RbJ1.IsChecked = $true }
+}
+
+function Get-HwArgs([bool]$gpu) {
+    if (-not $gpu) { return '' }
+    switch ($script:eng.Id) {
+        'nvenc' { return '-hwaccel cuda -hwaccel_output_format cuda -extra_hw_frames 40' }
+        'cpu'   { return '' }
+        default { return '-hwaccel d3d11va' }
+    }
+}
+
 function Get-EncodeArgs([bool]$gpu, [bool]$extras) {
+    $e = $script:eng
     $q = [int]$script:cfg.CQ
-    $codec = if ($script:cfg.Codec -eq 'av1') { 'av1_nvenc' } else { 'hevc_nvenc' }
-    switch ($script:cfg.Speed) {
-        'max'   { $preset = 'p7'; $mp = 'fullres';  $la = 32 }
-        'fast'  { $preset = 'p3'; $mp = 'disabled'; $la = 8 }
-        default { $preset = 'p5'; $mp = 'qres';     $la = 20 }
+    $useAv1 = ($script:cfg.Codec -eq 'av1') -and $e.Av1.Ok
+    $bits = if ($useAv1) { $e.Av1.Bits } else { $e.Main.Bits }
+    $isHevc = (-not $useAv1) -and $e.Main.Codec -eq 'hevc'
+    $tag = if ($isHevc) { ' -tag:v hvc1' } else { '' }
+    $speed = [string]$script:cfg.Speed
+
+    switch ($e.Id) {
+        'nvenc' {
+            $codec = if ($useAv1) { 'av1_nvenc' } elseif ($isHevc) { 'hevc_nvenc' } else { 'h264_nvenc' }
+            switch ($speed) {
+                'max'   { $preset = 'p7'; $mp = 'fullres';  $la = 32 }
+                'fast'  { $preset = 'p3'; $mp = 'disabled'; $la = 8 }
+                default { $preset = 'p5'; $mp = 'qres';     $la = 20 }
+            }
+            $tune = 'hq'; $extra = ''
+            if ($extras -and $codec -ne 'h264_nvenc') {
+                if ($speed -eq 'max' -and (Test-Cap $codec 'uhq')) { $tune = 'uhq' }
+                if ([int]$script:cfg.Jobs -eq 1 -and (Test-Cap $codec 'split')) { $extra = ' -split_encode_mode 2' }
+            }
+            $modern = $useAv1 -or $e.Main.BFrames
+            if ($script:cfg.Mode -eq 'constant') {
+                $rc = "-rc constqp -qp $q"
+            } else {
+                # Smart: quality target with a very high ceiling, so busy scenes are never starved
+                $rc = "-rc vbr -cq $q -b:v 0 -maxrate 400M -bufsize 800M -multipass $mp -spatial-aq 1 -rc-lookahead $la"
+                if ($isHevc -and $e.Main.BFrames) { $rc += ' -temporal-aq 1' }
+            }
+            $bf = if ($isHevc -and $e.Main.BFrames) { ' -bf 3 -b_ref_mode middle' } elseif ($isHevc) { ' -bf 0' } else { '' }
+            $pix = if ($bits -eq 10) { 'p010le' } else { if ($gpu) { 'nv12' } else { 'yuv420p' } }
+            $fmt = if ($gpu) { "-vf scale_cuda=format=$pix" } else { "-pix_fmt $pix" }
+            return "-c:v $codec -preset $preset -tune $tune $rc$extra$bf $fmt$tag"
+        }
+        'amf' {
+            $codec = if ($useAv1) { 'av1_amf' } elseif ($isHevc) { 'hevc_amf' } else { 'h264_amf' }
+            $quality = switch ($speed) { 'max' { 'quality' } 'fast' { 'speed' } default { 'balanced' } }
+            $qb = if ($codec -ne 'hevc_amf') { " -qp_b $q" } else { '' }
+            $pix = if ($bits -eq 10) { 'p010le' } else { 'yuv420p' }
+            return "-c:v $codec -quality $quality -rc cqp -qp_i $q -qp_p $q$qb -pix_fmt $pix$tag"
+        }
+        'qsv' {
+            $codec = if ($useAv1) { 'av1_qsv' } elseif ($isHevc) { 'hevc_qsv' } else { 'h264_qsv' }
+            $preset = switch ($speed) { 'max' { 'veryslow' } 'fast' { 'veryfast' } default { 'medium' } }
+            $pix = if ($bits -eq 10) { 'p010le' } else { 'nv12' }
+            return "-c:v $codec -preset $preset -global_quality $q -pix_fmt $pix$tag"
+        }
+        default {
+            if ($useAv1) {
+                $preset = switch ($speed) { 'max' { 4 } 'fast' { 8 } default { 6 } }
+                return "-c:v libsvtav1 -preset $preset -crf $($q + 8) -pix_fmt yuv420p10le"
+            }
+            $preset = switch ($speed) { 'max' { 'slow' } 'fast' { 'fast' } default { 'medium' } }
+            if ($isHevc) { return "-c:v libx265 -preset $preset -crf $q -pix_fmt yuv420p10le -x265-params log-level=error$tag" }
+            return "-c:v libx264 -preset $preset -crf $([math]::Max(0, $q - 3)) -pix_fmt yuv420p"
+        }
     }
-    $tune = 'hq'; $extra = ''
-    if ($extras) {
-        if ($script:cfg.Speed -eq 'max' -and (Test-Cap $codec 'uhq')) { $tune = 'uhq' }
-        if ([int]$script:cfg.Jobs -eq 1 -and (Test-Cap $codec 'split')) { $extra = ' -split_encode_mode 2' }
-    }
-    if ($script:cfg.Mode -eq 'constant') {
-        $rc = "-rc constqp -qp $q"
-    } else {
-        # Smart: quality target with a very high ceiling, so busy scenes are never starved
-        $rc = "-rc vbr -cq $q -b:v 0 -maxrate 400M -bufsize 800M -multipass $mp -spatial-aq 1 -rc-lookahead $la"
-        if ($codec -eq 'hevc_nvenc') { $rc += ' -temporal-aq 1' }
-    }
-    $fmt = if ($gpu) { '-vf scale_cuda=format=p010le' } else { '-pix_fmt p010le' }
-    $tail = if ($codec -eq 'hevc_nvenc') { ' -bf 3 -b_ref_mode middle -tag:v hvc1' } else { '' }
-    return "-c:v $codec -preset $preset -tune $tune $rc$extra $fmt$tail"
 }
 
 # Attempts, in order: 0 = GPU + extras, 1 = GPU, 2 = GPU + AAC audio, 3 = CPU decode, 4 = CPU decode + AAC
@@ -755,7 +950,7 @@ function Launch-Job($item, [int]$attempt) {
     [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($out))
     $tmp = $out -replace '\.mp4$', '.partial.mp4'
 
-    $hw    = if ($gpu) { '-hwaccel cuda -hwaccel_output_format cuda -extra_hw_frames 40' } else { '' }
+    $hw    = Get-HwArgs $gpu
     $audio = if ($aac) { '-c:a aac -b:a 320k' } else { '-c:a copy' }
     $maps = ' -map 0:v:0'
     for ($a = 0; $a -lt $item.AudioTracks; $a++) { $maps += " -map 0:a:$a" }
@@ -853,7 +1048,8 @@ function Complete-Job($job) {
 }
 
 function Fill-Slots {
-    while ($script:running -and $script:jobs.Count -lt [int]$script:cfg.Jobs) {
+    $max = if ($script:eng -and $script:eng.Id -eq 'cpu') { 1 } else { [int]$script:cfg.Jobs }
+    while ($script:running -and $script:jobs.Count -lt $max) {
         $next = $script:items | Where-Object { $_.State -eq 'Waiting' -or $_.State -eq 'Stopped' } | Select-Object -First 1
         if (-not $next) { break }
         if (-not $next.Probed) { Probe-Item $next; if ($next.State -eq 'Failed') { continue } }
@@ -871,7 +1067,7 @@ function Fill-Slots {
 }
 
 function Start-Run {
-    if (-not ($script:ffmpeg -and $script:ffprobe) -or $script:test) { return }
+    if (-not ($script:ffmpeg -and $script:ffprobe) -or $script:test -or -not $script:hwReady) { return }
     $pending = @($script:items | Where-Object { $_.State -eq 'Waiting' -or $_.State -eq 'Stopped' })
     if ($pending.Count -eq 0) { return }
     $script:running = $true
@@ -915,7 +1111,7 @@ function Start-Hidden([string]$exe, [string]$arguments) {
 }
 
 function Start-Test {
-    if ($script:running -or $script:test -or -not $script:ffmpeg) { return }
+    if ($script:running -or $script:test -or -not $script:ffmpeg -or -not $script:hwReady) { return }
     $item = $ui.Queue.SelectedItem
     if (-not $item) { $item = $script:items | Where-Object { $_.State -ne 'Failed' } | Select-Object -First 1 }
     if (-not $item) { [System.Windows.MessageBox]::Show('Add a recording first, then click Test.', 'Recording Compressor') | Out-Null; return }
@@ -939,7 +1135,7 @@ function Fmt-Num([double]$v) { return $v.ToString('0.###', [Globalization.Cultur
 function Launch-TestSample {
     $t = $script:test
     $gpu = $t.Attempt -eq 0
-    $hw = if ($gpu) { '-hwaccel cuda -hwaccel_output_format cuda -extra_hw_frames 40' } else { '' }
+    $hw = Get-HwArgs $gpu
     $a = "-hide_banner -nostdin -loglevel error -y $hw -ss $(Fmt-Num $t.Start) -i " + (Q $t.Item.Path) +
          " -t $(Fmt-Num $t.Len) -map 0:v:0 " + (Get-EncodeArgs $gpu $gpu) + ' -an ' + (Q $t.Sample)
     $r = Start-Hidden $script:ffmpeg $a
@@ -1007,6 +1203,13 @@ function Update-Ui {
     $busy = $script:running -or [bool]$script:test
     foreach ($rb in 'RbMax','RbBal','RbFast','RbJ1','RbJ2','RbJ3','RbSmart','RbConst','RbHevc','RbAv1') { $ui[$rb].IsEnabled = -not $busy }
     $ui.QualitySlider.IsEnabled = -not $busy
+    if ($script:eng) {
+        if (-not $script:eng.Av1.Ok) { $ui.RbAv1.IsEnabled = $false }
+        if ($script:eng.Id -ne 'nvenc') { $ui.RbSmart.IsEnabled = $false; $ui.RbConst.IsEnabled = $false }
+        if ($script:eng.Id -eq 'cpu') { $ui.RbJ2.IsEnabled = $false; $ui.RbJ3.IsEnabled = $false }
+    }
+    foreach ($rb in $ui.EngineList.Children) { $rb.IsEnabled = -not $busy }
+    $ready = $ready -and $script:hwReady
     $ui.BtnTest.IsEnabled = $ready -and -not $busy -and $count -gt 0
     $ui.BtnTest.Content = if ($script:test) { 'Testing…' } else { 'Test 20s' }
 
@@ -1027,7 +1230,8 @@ function Update-Ui {
         $hasFailed = @($script:items | Where-Object { $_.State -eq 'Failed' }).Count -gt 0
         $ui.BtnStart.IsEnabled = $ready -and ($hasPending -or $hasFailed) -and -not $script:test
         [long]$total = 0; foreach ($i in $script:items) { $total += $i.Size }
-        if ($script:test) { $ui.SummaryText.Text = "Testing your settings on 20 seconds of $($script:test.Item.Name)…" }
+        if (-not $script:hwReady -and $script:ffmpeg) { $ui.SummaryText.Text = 'Checking what your hardware can do…' }
+        elseif ($script:test) { $ui.SummaryText.Text = "Testing your settings on 20 seconds of $($script:test.Item.Name)…" }
         elseif ($count -eq 0) { $ui.SummaryText.Text = 'Add some recordings to get started' }
         elseif ($script:savedBytes -gt 0) { $ui.SummaryText.Text = "$count recordings  ·  saved $(Fmt-Size $script:savedBytes)" }
         else { $ui.SummaryText.Text = "$count recordings  ·  $(Fmt-Size $total)" }
@@ -1056,7 +1260,7 @@ $script:appVersion = [version]'0.0'
 if ($script:exePath -and [IO.File]::Exists($script:exePath)) {
     try { $script:appVersion = [version]([Diagnostics.FileVersionInfo]::GetVersionInfo($script:exePath).FileVersion) } catch { }
     try { if ([IO.File]::Exists($script:exePath + '.old')) { [IO.File]::Delete($script:exePath + '.old') } } catch { }
-} else { $script:exePath = $null }
+} elseif (-not $script:exePath) { $script:exePath = $null }
 $script:update = $null
 $script:nextUpdateCheck = [DateTime]::MinValue
 
@@ -1185,10 +1389,15 @@ function Install-Update {
             return
         }
     }
-    $exe = $script:exePath; $old = $exe + '.old'
+    $exe = $script:exePath
+    if (-not $exe -or -not [IO.File]::Exists($exe)) {
+        $exe = Join-Path $env:LOCALAPPDATA 'Programs\RecordingCompressor\RecordingCompressor.exe'
+        [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($exe))
+    }
+    $old = $exe + '.old'
     try {
         if ([IO.File]::Exists($old)) { [IO.File]::Delete($old) }
-        [IO.File]::Move($exe, $old)
+        if ([IO.File]::Exists($exe)) { [IO.File]::Move($exe, $old) }
         [IO.File]::Copy($script:update.Exe, $exe, $true)
     } catch {
         try { if (-not [IO.File]::Exists($exe) -and [IO.File]::Exists($old)) { [IO.File]::Move($old, $exe) } } catch { }
@@ -1223,6 +1432,7 @@ $timer.Add_Tick({
             if ($unprobed) { Probe-Item $unprobed; Update-Ui }
         }
 
+        if (-not $script:hwReady -and $script:probeQueue.Count -gt 0) { Step-HardwareProbe; return }
         if ($script:test -and $script:test.Proc.HasExited) { Step-Test }
         if (-not $script:running -and [DateTime]::Now -ge $script:nextUpdateCheck) { Check-Updates $false }
 
