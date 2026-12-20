@@ -35,6 +35,7 @@ namespace RC {
         public string BaseDetail = "";
         public string OutPath = "";
         public string LogPath = "";
+        private bool _sel; public bool Selected { get { return _sel; } set { _sel = value; Raise("Selected"); } }
     }
     public static class Native {
         [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
@@ -53,7 +54,7 @@ namespace RC {
 [xml]$xaml = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Recording Compressor" Width="920" Height="980" MinWidth="740" MinHeight="800"
+        Title="Recording Compressor" Width="496" Height="1040" MinWidth="420" MinHeight="680"
         Background="#0F0F11" Foreground="#ECECF0" FontFamily="Segoe UI Variable Text, Segoe UI" FontSize="13"
         AllowDrop="True" WindowStartupLocation="CenterScreen" UseLayoutRounding="True" TextOptions.TextFormattingMode="Ideal">
   <Window.Resources>
@@ -150,13 +151,13 @@ namespace RC {
     </Style>
     <Style x:Key="Seg" TargetType="RadioButton">
       <Setter Property="Foreground" Value="{StaticResource FaintBrush}"/>
-      <Setter Property="FontSize" Value="12.5"/>
+      <Setter Property="FontSize" Value="12"/>
       <Setter Property="FontWeight" Value="Medium"/>
       <Setter Property="Cursor" Value="Hand"/>
       <Setter Property="Template">
         <Setter.Value>
           <ControlTemplate TargetType="RadioButton">
-            <Border x:Name="b" Background="Transparent" CornerRadius="6" Padding="12,0" Height="28" MinWidth="36">
+            <Border x:Name="b" Background="Transparent" CornerRadius="6" Padding="10,0" Height="30" MinWidth="34">
               <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
             </Border>
             <ControlTemplate.Triggers>
@@ -180,11 +181,36 @@ namespace RC {
       <Setter Property="BorderThickness" Value="1"/>
       <Setter Property="CornerRadius" Value="12"/>
     </Style>
+    <!-- a row inside a group: 44 tall, a hairline above every row but the first -->
     <Style x:Key="Row" TargetType="Border">
       <Setter Property="BorderBrush" Value="{StaticResource EdgeBrush}"/>
       <Setter Property="BorderThickness" Value="0,1,0,0"/>
-      <Setter Property="Padding" Value="14,8,12,8"/>
-      <Setter Property="MinHeight" Value="48"/>
+      <Setter Property="Padding" Value="0,6"/>
+      <Setter Property="MinHeight" Value="44"/>
+    </Style>
+    <Style x:Key="SecHead" TargetType="TextBlock">
+      <Setter Property="FontSize" Value="13"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Foreground" Value="{StaticResource TextBrush}"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+    <!-- the grey link at the right of a section title -->
+    <Style x:Key="Link" TargetType="Button">
+      <Setter Property="Foreground" Value="{StaticResource FaintBrush}"/>
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="FontWeight" Value="Medium"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <ContentPresenter VerticalAlignment="Center"/>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter Property="Foreground" Value="{StaticResource TextBrush}"/></Trigger>
+              <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.4"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
     </Style>
     <Style x:Key="RowLabel" TargetType="TextBlock">
       <Setter Property="Foreground" Value="{StaticResource FaintBrush}"/>
@@ -214,7 +240,7 @@ namespace RC {
         <Setter.Value>
           <ControlTemplate TargetType="Slider">
             <Grid Height="24">
-              <Border Height="4" CornerRadius="2" Background="#2E2E34" VerticalAlignment="Center"/>
+              <Border Height="4" CornerRadius="2" Background="#2A2A2F" VerticalAlignment="Center"/>
               <Track x:Name="PART_Track">
                 <Track.DecreaseRepeatButton>
                   <RepeatButton Command="Slider.DecreaseLarge" Focusable="False">
@@ -233,7 +259,7 @@ namespace RC {
                   </RepeatButton>
                 </Track.IncreaseRepeatButton>
                 <Track.Thumb>
-                  <Thumb Width="16" Height="16">
+                  <Thumb Width="14" Height="14">
                     <Thumb.Template>
                       <ControlTemplate TargetType="Thumb">
                         <Border Background="White" CornerRadius="4"><Border.Effect><DropShadowEffect BlurRadius="4" ShadowDepth="1" Direction="270" Opacity="0.45"/></Border.Effect></Border>
@@ -268,238 +294,260 @@ namespace RC {
     </Style>
   </Window.Resources>
 
-  <Grid Margin="16,14,16,14">
+  <Grid>
     <Grid.RowDefinitions>
-      <RowDefinition Height="Auto"/>
-      <RowDefinition Height="Auto"/>
-      <RowDefinition Height="Auto"/>
-      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="56"/>
       <RowDefinition Height="*"/>
-      <RowDefinition Height="Auto"/>
     </Grid.RowDefinitions>
 
-    <!-- header: name and a quiet line under it, actions on the right -->
-    <DockPanel Grid.Row="0" Margin="2,0,0,12">
+    <!-- header: 56 tall, 16 in on the left and 12 on the right, the same as Ricochet's -->
+    <DockPanel Grid.Row="0" Margin="16,0,12,0">
       <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-        <TextBlock x:Name="VersionText" Foreground="{StaticResource FaintBrush}" FontSize="11.5" FontFamily="{DynamicResource Mono}" VerticalAlignment="Center" Margin="0,0,10,0"/>
-        <Button x:Name="BtnUpdates" Content="Check for updates"/>
+        <TextBlock x:Name="VersionText" Foreground="{StaticResource FaintBrush}" FontSize="11.5" FontFamily="{DynamicResource Mono}" VerticalAlignment="Center" Margin="0,0,8,0"/>
+        <Button x:Name="BtnUpdates" Padding="10,0" ToolTip="Check for updates">
+          <StackPanel Orientation="Horizontal">
+            <TextBlock Text="&#xE895;" FontFamily="{StaticResource Glyphs}" FontSize="12" VerticalAlignment="Center" Margin="0,0,6,0"/>
+            <TextBlock Text="Updates" VerticalAlignment="Center"/>
+          </StackPanel>
+        </Button>
       </StackPanel>
-      <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-        <Image x:Name="LogoImage" Width="30" Height="30" Margin="0,0,10,0" VerticalAlignment="Center"/>
-        <StackPanel VerticalAlignment="Center">
-          <TextBlock Text="Recording Compressor" FontSize="15" FontWeight="SemiBold" Foreground="{StaticResource TextBrush}"/>
-          <TextBlock Text="Hardware-accelerated · every audio track kept · originals never touched" FontSize="12" Foreground="{StaticResource FaintBrush}" Margin="0,1,0,0"/>
-        </StackPanel>
+      <StackPanel VerticalAlignment="Center">
+        <TextBlock Text="Recording Compressor" FontSize="15" FontWeight="SemiBold" Foreground="{StaticResource TextBrush}" TextTrimming="CharacterEllipsis"/>
+        <TextBlock x:Name="HeaderSub" Text="Every audio track kept · originals never touched" FontSize="12" Foreground="{StaticResource FaintBrush}" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
       </StackPanel>
     </DockPanel>
 
-    <!-- messages, the same as Ricochet's -->
-    <StackPanel Grid.Row="1">
-      <Border x:Name="UpdateBanner" Background="#232327" BorderBrush="{StaticResource Edge2Brush}" BorderThickness="1" CornerRadius="10" Padding="14,6,6,6" Margin="0,0,0,10" Visibility="Collapsed">
-        <DockPanel>
-          <Button x:Name="BtnInstallUpdate" DockPanel.Dock="Right" Content="Install &amp; restart" Style="{StaticResource MsgAction}" Margin="12,0,0,0"/>
-          <Border Width="6" Height="6" CornerRadius="2" Background="{StaticResource AccentBrush}" VerticalAlignment="Center" Margin="0,0,10,0"/>
-          <TextBlock x:Name="UpdateText" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{StaticResource TextBrush}"/>
-        </DockPanel>
-      </Border>
-      <Border x:Name="Banner" Background="#2A1D1F" BorderBrush="#4DFF5A5F" BorderThickness="1" CornerRadius="10" Padding="14,6,6,6" Margin="0,0,0,10" Visibility="Collapsed">
-        <DockPanel>
-          <Button x:Name="BtnInstall" DockPanel.Dock="Right" Content="Install FFmpeg" Style="{StaticResource MsgAction}" Margin="12,0,0,0"/>
-          <Border Width="6" Height="6" CornerRadius="2" Background="#FF5A5F" VerticalAlignment="Center" Margin="0,0,10,0"/>
-          <TextBlock x:Name="BannerText" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{StaticResource TextBrush}"
-                     Text="FFmpeg isn't installed yet. It's free and does the actual compressing."/>
-        </DockPanel>
-      </Border>
-    </StackPanel>
+    <!-- everything below scrolls; the bottom bar floats over it -->
+    <ScrollViewer x:Name="Scroller" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+      <StackPanel Margin="16,8,16,96">
 
-    <!-- drop area: Ricochet's empty-state card -->
-    <Grid Grid.Row="2" Height="148" Margin="0,0,0,12">
-      <Rectangle x:Name="DropRect" RadiusX="12" RadiusY="12" Stroke="#0FFFFFFF" StrokeThickness="1" Fill="#17171A"/>
-      <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
-        <Border Width="40" Height="40" CornerRadius="10" Background="{StaticResource SoftBrush}" HorizontalAlignment="Center">
-          <TextBlock Text="&#xE898;" FontFamily="{StaticResource Glyphs}" FontSize="16" Foreground="{StaticResource MutedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+        <!-- messages -->
+        <Border x:Name="UpdateBanner" Background="#232327" BorderBrush="{StaticResource Edge2Brush}" BorderThickness="1" CornerRadius="10" Padding="14,6,6,6" Margin="0,0,0,12" Visibility="Collapsed">
+          <DockPanel>
+            <Button x:Name="BtnInstallUpdate" DockPanel.Dock="Right" Content="Install &amp; restart" Style="{StaticResource MsgAction}" Margin="10,0,0,0"/>
+            <Border Width="6" Height="6" CornerRadius="2" Background="{StaticResource AccentBrush}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+            <TextBlock x:Name="UpdateText" VerticalAlignment="Center" TextWrapping="Wrap" FontSize="12.5" Foreground="{StaticResource TextBrush}"/>
+          </DockPanel>
         </Border>
-        <TextBlock Text="Drop recordings or folders here" FontSize="14" FontWeight="SemiBold" HorizontalAlignment="Center" Foreground="{StaticResource TextBrush}" Margin="0,10,0,0"/>
-        <TextBlock Text="MP4, MKV, MOV or FLV · subfolders included" FontSize="12" HorizontalAlignment="Center" Foreground="{StaticResource FaintBrush}" Margin="0,3,0,10"/>
-        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
-          <Button x:Name="BtnAddFiles" Content="Add files" Style="{StaticResource Primary}" Margin="0,0,8,0"/>
-          <Button x:Name="BtnAddFolder" Content="Add folder"/>
-        </StackPanel>
-      </StackPanel>
-    </Grid>
+        <Border x:Name="Banner" Background="#2A1D1F" BorderBrush="#4DFF5A5F" BorderThickness="1" CornerRadius="10" Padding="14,6,6,6" Margin="0,0,0,12" Visibility="Collapsed">
+          <DockPanel>
+            <Button x:Name="BtnInstall" DockPanel.Dock="Right" Content="Install FFmpeg" Style="{StaticResource MsgAction}" Margin="10,0,0,0"/>
+            <Border Width="6" Height="6" CornerRadius="2" Background="#FF5A5F" VerticalAlignment="Center" Margin="0,0,10,0"/>
+            <TextBlock x:Name="BannerText" VerticalAlignment="Center" TextWrapping="Wrap" FontSize="12.5" Foreground="{StaticResource TextBrush}"
+                       Text="FFmpeg isn't installed yet. It's free and does the compressing."/>
+          </DockPanel>
+        </Border>
 
-    <!-- settings: grouped rows, label on the left -->
-    <StackPanel Grid.Row="3" Margin="0,0,0,12">
-      <Border Style="{StaticResource Group}">
-        <StackPanel>
-          <Border Style="{StaticResource Row}" BorderThickness="0">
-            <Grid>
-              <Grid.ColumnDefinitions><ColumnDefinition Width="128"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-              <TextBlock Text="Encoder" Style="{StaticResource RowLabel}"/>
-              <StackPanel Grid.Column="1" Orientation="Horizontal">
-                <Border Style="{StaticResource SegWell}" MinHeight="34"><StackPanel x:Name="EngineList" Orientation="Horizontal"/></Border>
-                <TextBlock x:Name="EngineInfo" Foreground="{StaticResource FaintBrush}" FontSize="12" VerticalAlignment="Center" Margin="12,0,0,0" TextTrimming="CharacterEllipsis"/>
-              </StackPanel>
-            </Grid>
-          </Border>
-          <Border Style="{StaticResource Row}">
-            <Grid>
-              <Grid.ColumnDefinitions><ColumnDefinition Width="128"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-              <TextBlock Text="Format" Style="{StaticResource RowLabel}"/>
-              <Border Grid.Column="1" Style="{StaticResource SegWell}">
+        <!-- drop card: Ricochet's empty state -->
+        <Grid Height="152" Margin="0,4,0,0">
+          <Rectangle x:Name="DropRect" RadiusX="12" RadiusY="12" Stroke="#0FFFFFFF" StrokeThickness="1" Fill="#17171A"/>
+          <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
+            <Border Width="40" Height="40" CornerRadius="10" Background="{StaticResource SoftBrush}" HorizontalAlignment="Center">
+              <TextBlock Text="&#xE898;" FontFamily="{StaticResource Glyphs}" FontSize="16" Foreground="{StaticResource MutedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <TextBlock Text="Drop recordings or folders here" FontSize="14" FontWeight="SemiBold" HorizontalAlignment="Center" Foreground="{StaticResource TextBrush}" Margin="0,10,0,0"/>
+            <TextBlock Text="MP4, MKV, MOV or FLV · subfolders included" FontSize="13" HorizontalAlignment="Center" Foreground="{StaticResource FaintBrush}" Margin="0,4,0,12"/>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+              <Button x:Name="BtnAddFiles" Style="{StaticResource Primary}" Margin="0,0,8,0" Padding="14,0">
                 <StackPanel Orientation="Horizontal">
-                  <RadioButton x:Name="RbHevc" GroupName="codec" Style="{StaticResource Seg}" Content="HEVC · Premiere"/>
-                  <RadioButton x:Name="RbAv1" GroupName="codec" Style="{StaticResource Seg}" Content="AV1 · smallest"/>
+                  <TextBlock Text="&#xE710;" FontFamily="{StaticResource Glyphs}" FontSize="11" VerticalAlignment="Center" Margin="0,0,7,0"/>
+                  <TextBlock Text="Add files" VerticalAlignment="Center"/>
                 </StackPanel>
-              </Border>
-            </Grid>
-          </Border>
-          <Border Style="{StaticResource Row}">
-            <Grid>
-              <Grid.ColumnDefinitions><ColumnDefinition Width="128"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-              <StackPanel VerticalAlignment="Center">
-                <TextBlock Text="Quality" Style="{StaticResource RowLabel}"/>
-                <TextBlock x:Name="QualityLabel" Foreground="#6E6E76" FontSize="11" Margin="0,1,0,0"/>
-              </StackPanel>
-              <Slider x:Name="QualitySlider" Grid.Column="1" Minimum="16" Maximum="30" Value="22" IsSnapToTickEnabled="True" TickFrequency="1" VerticalAlignment="Center" Margin="0,0,14,0"
-                      ToolTip="Left: higher quality, bigger files. Right: smaller files."/>
-              <Border Grid.Column="2" Width="48" Height="30" CornerRadius="6" Background="#111113" BorderBrush="{StaticResource Edge2Brush}" BorderThickness="1" VerticalAlignment="Center">
-                <TextBlock x:Name="QualityValue" FontFamily="{DynamicResource Mono}" FontSize="13" Foreground="{StaticResource TextBrush}" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0"/>
-              </Border>
-            </Grid>
-          </Border>
-          <Border Style="{StaticResource Row}">
-            <Grid>
-              <Grid.ColumnDefinitions><ColumnDefinition Width="128"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-              <TextBlock Text="Speed" Style="{StaticResource RowLabel}"/>
-              <Border Grid.Column="1" Style="{StaticResource SegWell}">
-                <StackPanel Orientation="Horizontal">
-                  <RadioButton x:Name="RbMax" GroupName="speed" Style="{StaticResource Seg}" Content="Max quality"/>
-                  <RadioButton x:Name="RbBal" GroupName="speed" Style="{StaticResource Seg}" Content="Balanced"/>
-                  <RadioButton x:Name="RbFast" GroupName="speed" Style="{StaticResource Seg}" Content="Fast"/>
-                </StackPanel>
-              </Border>
-            </Grid>
-          </Border>
-          <Border Style="{StaticResource Row}">
-            <Grid>
-              <Grid.ColumnDefinitions><ColumnDefinition Width="128"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-              <TextBlock Text="Bit allocation" Style="{StaticResource RowLabel}"/>
-              <Border Grid.Column="1" Style="{StaticResource SegWell}">
-                <StackPanel Orientation="Horizontal">
-                  <RadioButton x:Name="RbSmart" GroupName="mode" Style="{StaticResource Seg}" Content="Smart" ToolTip="Spends bits where you'd notice them. Smaller files, same look."/>
-                  <RadioButton x:Name="RbConst" GroupName="mode" Style="{StaticResource Seg}" Content="Constant" ToolTip="Every frame gets exactly the same quality. Bigger files."/>
-                </StackPanel>
-              </Border>
-              <TextBlock Grid.Column="2" Text="Videos at once" Style="{StaticResource RowLabel}" HorizontalAlignment="Right" Margin="0,0,12,0"/>
-              <Border Grid.Column="3" Style="{StaticResource SegWell}">
-                <StackPanel Orientation="Horizontal">
-                  <RadioButton x:Name="RbJ1" GroupName="jobs" Style="{StaticResource Seg}" Content="1"/>
-                  <RadioButton x:Name="RbJ2" GroupName="jobs" Style="{StaticResource Seg}" Content="2"/>
-                  <RadioButton x:Name="RbJ3" GroupName="jobs" Style="{StaticResource Seg}" Content="3"/>
-                </StackPanel>
-              </Border>
-            </Grid>
-          </Border>
-          <Border Style="{StaticResource Row}">
-            <Grid>
-              <Grid.ColumnDefinitions><ColumnDefinition Width="128"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-              <TextBlock Text="Save to" Style="{StaticResource RowLabel}"/>
-              <Border Grid.Column="1" Style="{StaticResource SegWell}">
-                <StackPanel Orientation="Horizontal">
-                  <RadioButton x:Name="RbOutNext" GroupName="out" Style="{StaticResource Seg}" Content="Compressed folder"/>
-                  <RadioButton x:Name="RbOutCustom" GroupName="out" Style="{StaticResource Seg}" Content="Choose folder…"/>
-                </StackPanel>
-              </Border>
-              <TextBlock x:Name="OutPathText" Grid.Column="2" Foreground="{StaticResource FaintBrush}" FontSize="12" Margin="12,0,0,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-            </Grid>
-          </Border>
-        </StackPanel>
-      </Border>
+              </Button>
+              <Button x:Name="BtnAddFolder" Content="Add folder"/>
+            </StackPanel>
+          </StackPanel>
+        </Grid>
 
-      <!-- auto-compress: a row with a title, a line under it and its actions -->
-      <Border Style="{StaticResource Group}" Margin="0,10,0,0">
-        <Border Style="{StaticResource Row}" BorderThickness="0" Padding="14,10,10,10">
+        <!-- settings -->
+        <DockPanel Margin="0,24,0,12">
+          <TextBlock Text="Settings" Style="{StaticResource SecHead}"/>
+        </DockPanel>
+        <Border Style="{StaticResource Group}" Padding="14,4">
+          <StackPanel>
+            <Border Style="{StaticResource Row}" BorderThickness="0">
+              <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="100"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                <TextBlock Text="Encoder" Style="{StaticResource RowLabel}"/>
+                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                  <Border Style="{StaticResource SegWell}" MinHeight="36"><StackPanel x:Name="EngineList" Orientation="Horizontal"/></Border>
+                  <TextBlock x:Name="EngineInfo" Foreground="{StaticResource FaintBrush}" FontSize="12" Margin="2,6,0,2" TextTrimming="CharacterEllipsis"/>
+                </StackPanel>
+              </Grid>
+            </Border>
+            <Border Style="{StaticResource Row}">
+              <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="100"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                <TextBlock Text="Format" Style="{StaticResource RowLabel}"/>
+                <Border Grid.Column="1" Style="{StaticResource SegWell}">
+                  <StackPanel Orientation="Horizontal">
+                    <RadioButton x:Name="RbHevc" GroupName="codec" Style="{StaticResource Seg}" Content="HEVC · Premiere"/>
+                    <RadioButton x:Name="RbAv1" GroupName="codec" Style="{StaticResource Seg}" Content="AV1 · smallest"/>
+                  </StackPanel>
+                </Border>
+              </Grid>
+            </Border>
+            <Border Style="{StaticResource Row}">
+              <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="100"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <StackPanel VerticalAlignment="Center">
+                  <TextBlock Text="Quality" Style="{StaticResource RowLabel}"/>
+                  <TextBlock x:Name="QualityLabel" Foreground="#6E6E76" FontSize="11" Margin="0,1,0,0"/>
+                </StackPanel>
+                <Slider x:Name="QualitySlider" Grid.Column="1" Minimum="16" Maximum="30" Value="22" IsSnapToTickEnabled="True" TickFrequency="1" VerticalAlignment="Center" Margin="0,0,12,0"
+                        ToolTip="Left: higher quality, bigger files. Right: smaller files."/>
+                <Border Grid.Column="2" Width="46" Height="30" CornerRadius="6" Background="#111113" BorderBrush="{StaticResource Edge2Brush}" BorderThickness="1" VerticalAlignment="Center">
+                  <TextBlock x:Name="QualityValue" FontFamily="{DynamicResource Mono}" FontSize="13" Foreground="{StaticResource TextBrush}" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,9,0"/>
+                </Border>
+              </Grid>
+            </Border>
+            <Border Style="{StaticResource Row}">
+              <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="100"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                <TextBlock Text="Speed" Style="{StaticResource RowLabel}"/>
+                <Border Grid.Column="1" Style="{StaticResource SegWell}">
+                  <StackPanel Orientation="Horizontal">
+                    <RadioButton x:Name="RbMax" GroupName="speed" Style="{StaticResource Seg}" Content="Max quality"/>
+                    <RadioButton x:Name="RbBal" GroupName="speed" Style="{StaticResource Seg}" Content="Balanced"/>
+                    <RadioButton x:Name="RbFast" GroupName="speed" Style="{StaticResource Seg}" Content="Fast"/>
+                  </StackPanel>
+                </Border>
+              </Grid>
+            </Border>
+            <Border Style="{StaticResource Row}">
+              <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="100"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                <TextBlock Text="Bit allocation" Style="{StaticResource RowLabel}"/>
+                <Border Grid.Column="1" Style="{StaticResource SegWell}">
+                  <StackPanel Orientation="Horizontal">
+                    <RadioButton x:Name="RbSmart" GroupName="mode" Style="{StaticResource Seg}" Content="Smart" ToolTip="Spends bits where you'd notice them. Smaller files, same look."/>
+                    <RadioButton x:Name="RbConst" GroupName="mode" Style="{StaticResource Seg}" Content="Constant" ToolTip="Every frame gets exactly the same quality. Bigger files."/>
+                  </StackPanel>
+                </Border>
+              </Grid>
+            </Border>
+            <Border Style="{StaticResource Row}">
+              <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="100"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                <TextBlock Text="At once" Style="{StaticResource RowLabel}" ToolTip="How many videos compress at the same time"/>
+                <Border Grid.Column="1" Style="{StaticResource SegWell}">
+                  <StackPanel Orientation="Horizontal">
+                    <RadioButton x:Name="RbJ1" GroupName="jobs" Style="{StaticResource Seg}" Content="1 video"/>
+                    <RadioButton x:Name="RbJ2" GroupName="jobs" Style="{StaticResource Seg}" Content="2"/>
+                    <RadioButton x:Name="RbJ3" GroupName="jobs" Style="{StaticResource Seg}" Content="3"/>
+                  </StackPanel>
+                </Border>
+              </Grid>
+            </Border>
+            <Border Style="{StaticResource Row}">
+              <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="100"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                <TextBlock Text="Save to" Style="{StaticResource RowLabel}"/>
+                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                  <Border Style="{StaticResource SegWell}">
+                    <StackPanel Orientation="Horizontal">
+                      <RadioButton x:Name="RbOutNext" GroupName="out" Style="{StaticResource Seg}" Content="Compressed folder"/>
+                      <RadioButton x:Name="RbOutCustom" GroupName="out" Style="{StaticResource Seg}" Content="Choose…"/>
+                    </StackPanel>
+                  </Border>
+                  <TextBlock x:Name="OutPathText" Foreground="{StaticResource FaintBrush}" FontSize="12" Margin="2,6,0,2" TextTrimming="CharacterEllipsis"/>
+                </StackPanel>
+              </Grid>
+            </Border>
+          </StackPanel>
+        </Border>
+
+        <!-- auto-compress: a 48-tall row like Ricochet's "More style" -->
+        <Border Style="{StaticResource Group}" Margin="0,12,0,0" Padding="14,8,8,8" MinHeight="48">
           <DockPanel>
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-              <Button x:Name="BtnWatchOff" Content="Turn off" Style="{StaticResource Ghost}" Margin="0,0,6,0" Visibility="Collapsed"/>
+              <Button x:Name="BtnWatchOff" Content="Turn off" Style="{StaticResource Ghost}" Margin="0,0,4,0" Visibility="Collapsed"/>
               <Button x:Name="BtnWatch" Content="Choose folder…"/>
             </StackPanel>
             <StackPanel VerticalAlignment="Center">
               <TextBlock Text="Auto-compress folder" FontWeight="Medium" FontSize="13" Foreground="{StaticResource TextBrush}"/>
-              <TextBlock x:Name="WatchText" Foreground="{StaticResource FaintBrush}" FontSize="12" Margin="0,2,12,0" TextWrapping="Wrap"/>
+              <TextBlock x:Name="WatchText" Foreground="{StaticResource FaintBrush}" FontSize="12" Margin="0,2,10,0" TextWrapping="Wrap"/>
             </StackPanel>
           </DockPanel>
         </Border>
-      </Border>
-    </StackPanel>
 
-    <!-- the list: one grouped card, a hairline between files -->
-    <Border Grid.Row="4" Style="{StaticResource Group}">
-      <Grid>
-        <ListBox x:Name="Queue" Background="Transparent" BorderThickness="0" Foreground="{StaticResource TextBrush}" Margin="0,2"
-                 HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
-          <ListBox.ItemContainerStyle>
-            <Style TargetType="ListBoxItem">
-              <Setter Property="Template">
-                <Setter.Value>
-                  <ControlTemplate TargetType="ListBoxItem">
-                    <Border x:Name="r" Background="Transparent" CornerRadius="8" Margin="4,0"><ContentPresenter/></Border>
-                    <ControlTemplate.Triggers>
-                      <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="r" Property="Background" Value="#0AFFFFFF"/></Trigger>
-                      <Trigger Property="IsSelected" Value="True"><Setter TargetName="r" Property="Background" Value="#14FFFFFF"/></Trigger>
-                    </ControlTemplate.Triggers>
-                  </ControlTemplate>
-                </Setter.Value>
-              </Setter>
-            </Style>
-          </ListBox.ItemContainerStyle>
-          <ListBox.ItemTemplate>
-            <DataTemplate>
-              <Grid Margin="10,10,10,9" ToolTip="Double-click to show in File Explorer">
-                <Grid.ColumnDefinitions>
-                  <ColumnDefinition Width="*"/>
-                  <ColumnDefinition Width="Auto"/>
-                </Grid.ColumnDefinitions>
-                <Grid.RowDefinitions>
-                  <RowDefinition Height="Auto"/>
-                  <RowDefinition Height="Auto"/>
-                  <RowDefinition Height="Auto"/>
-                </Grid.RowDefinitions>
-                <TextBlock Text="{Binding Name}" FontWeight="Medium" FontSize="13" Foreground="#ECECF0" TextTrimming="CharacterEllipsis"/>
-                <TextBlock Grid.Column="1" Text="{Binding Status}" Foreground="{Binding StatusBrush}" FontWeight="SemiBold" FontSize="12" Margin="12,0,0,0"/>
-                <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Text="{Binding Detail}" Foreground="#8B8B94" FontSize="12" Margin="0,2,0,7" TextTrimming="CharacterEllipsis"/>
-                <ProgressBar Grid.Row="2" Grid.ColumnSpan="2" Height="2" Minimum="0" Maximum="100"
-                             Value="{Binding Progress, Mode=OneWay}" Foreground="{Binding StatusBrush}"/>
-              </Grid>
-            </DataTemplate>
-          </ListBox.ItemTemplate>
-        </ListBox>
-        <TextBlock x:Name="EmptyText" Text="No recordings added yet" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#55555C"/>
-      </Grid>
-    </Border>
+        <!-- recordings -->
+        <DockPanel Margin="0,24,0,12">
+          <Button x:Name="BtnClear" DockPanel.Dock="Right" Content="Clear list" Style="{StaticResource Link}"/>
+          <TextBlock Text="Recordings" Style="{StaticResource SecHead}"/>
+        </DockPanel>
+        <Border Style="{StaticResource Group}" Padding="4">
+          <Grid MinHeight="88">
+            <ItemsControl x:Name="Queue" Foreground="{StaticResource TextBrush}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <Border CornerRadius="8" Padding="10,9,10,9" Cursor="Hand" ToolTip="Click to pick it for Test · double-click to show in File Explorer">
+                    <Border.Style>
+                      <Style TargetType="Border">
+                        <Setter Property="Background" Value="Transparent"/>
+                        <Style.Triggers>
+                          <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#0AFFFFFF"/></Trigger>
+                          <DataTrigger Binding="{Binding Selected}" Value="True"><Setter Property="Background" Value="#202024"/></DataTrigger>
+                        </Style.Triggers>
+                      </Style>
+                    </Border.Style>
+                    <Grid>
+                      <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                      </Grid.ColumnDefinitions>
+                      <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                      </Grid.RowDefinitions>
+                      <TextBlock Text="{Binding Name}" FontWeight="Medium" FontSize="13" Foreground="#ECECF0" TextTrimming="CharacterEllipsis"/>
+                      <TextBlock Grid.Column="1" Text="{Binding Status}" Foreground="{Binding StatusBrush}" FontWeight="SemiBold" FontSize="12" Margin="10,0,0,0"/>
+                      <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Text="{Binding Detail}" Foreground="#8B8B94" FontSize="12" Margin="0,2,0,7" TextTrimming="CharacterEllipsis"/>
+                      <ProgressBar Grid.Row="2" Grid.ColumnSpan="2" Height="2" Minimum="0" Maximum="100"
+                                   Value="{Binding Progress, Mode=OneWay}" Foreground="{Binding StatusBrush}"/>
+                    </Grid>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <TextBlock x:Name="EmptyText" Text="No recordings added yet" FontSize="13" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#55555C"/>
+          </Grid>
+        </Border>
+      </StackPanel>
+    </ScrollViewer>
 
-    <!-- the bottom bar: Ricochet's card with Tools, a status line and the main action -->
-    <Border Grid.Row="5" Margin="0,12,0,0" Style="{StaticResource Group}" Padding="8">
+    <!-- the list fades out under the bar, as in Ricochet -->
+    <Rectangle Grid.Row="1" Height="84" VerticalAlignment="Bottom" IsHitTestVisible="False">
+      <Rectangle.Fill>
+        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+          <GradientStop Color="#000F0F11" Offset="0"/>
+          <GradientStop Color="#F20F0F11" Offset="0.7"/>
+        </LinearGradientBrush>
+      </Rectangle.Fill>
+    </Rectangle>
+
+    <!-- the bottom bar: 52 tall, 16 from the edges -->
+    <Border Grid.Row="1" VerticalAlignment="Bottom" Margin="16,0,16,16" Height="52" Style="{StaticResource Group}" Padding="8,0">
+      <Border.Effect><DropShadowEffect BlurRadius="24" ShadowDepth="8" Direction="270" Opacity="0.45"/></Border.Effect>
       <Grid>
         <Grid.ColumnDefinitions>
           <ColumnDefinition Width="Auto"/>
           <ColumnDefinition Width="*"/>
           <ColumnDefinition Width="Auto"/>
-          <ColumnDefinition Width="Auto"/>
         </Grid.ColumnDefinitions>
-        <Button x:Name="BtnTest" Style="{StaticResource Soft}" Height="38" Padding="12,0" ToolTip="Compress 20 seconds of the selected video and show a side-by-side comparison">
+        <Button x:Name="BtnTest" Height="36" Padding="12,0" Background="#2A2A2F" BorderBrush="Transparent" FontWeight="SemiBold" VerticalAlignment="Center"
+                ToolTip="Compress 20 seconds of the picked recording and play a side-by-side comparison">
           <StackPanel Orientation="Horizontal">
             <TextBlock Text="&#xE768;" FontFamily="{StaticResource Glyphs}" FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0"/>
             <TextBlock x:Name="BtnTestText" Text="Test 20s" VerticalAlignment="Center"/>
           </StackPanel>
         </Button>
-        <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="14,0,14,0">
-          <TextBlock x:Name="SummaryText" Foreground="{StaticResource MutedBrush}" FontSize="12.5" TextTrimming="CharacterEllipsis"/>
-          <ProgressBar x:Name="OverallBar" Height="2" Minimum="0" Maximum="1" Margin="0,6,0,0" Foreground="#4C8DFF"/>
+        <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="12,0,10,0">
+          <TextBlock x:Name="SummaryText" Foreground="{StaticResource MutedBrush}" FontSize="12" TextTrimming="CharacterEllipsis"/>
+          <ProgressBar x:Name="OverallBar" Height="2" Minimum="0" Maximum="1" Margin="0,5,0,0" Foreground="#4C8DFF"/>
         </StackPanel>
-        <Button x:Name="BtnClear" Grid.Column="2" Content="Clear list" Style="{StaticResource Ghost}" Height="38" Margin="0,0,6,0"/>
-        <Button x:Name="BtnStart" Grid.Column="3" Content="Start compressing" Style="{StaticResource Primary}" Height="38" MinWidth="160" Padding="16,0"/>
+        <Button x:Name="BtnStart" Grid.Column="2" Content="Start" Style="{StaticResource Primary}" Height="36" MinWidth="88" Padding="16,0" VerticalAlignment="Center"/>
       </Grid>
     </Border>
   </Grid>
@@ -528,7 +576,7 @@ if ([IO.File]::Exists((Join-Path $fontDir 'RCInter-Regular.ttf'))) {
 $ui = @{}
 foreach ($n in 'Banner','BannerText','BtnInstall','DropRect','BtnAddFiles','BtnAddFolder','QualityLabel','QualitySlider',
                'RbHevc','RbAv1','RbOutNext','RbOutCustom','OutPathText','Queue','EmptyText','SummaryText','OverallBar',
-               'BtnClear','BtnStart','RbMax','RbBal','RbFast','RbJ1','RbJ2','RbJ3','BtnWatch','BtnWatchOff','WatchText','RbSmart','RbConst','BtnTest','BtnUpdates','VersionText','UpdateBanner','UpdateText','BtnInstallUpdate','LogoImage','EngineList','EngineInfo','QualityValue','BtnTestText') {
+               'BtnClear','BtnStart','RbMax','RbBal','RbFast','RbJ1','RbJ2','RbJ3','BtnWatch','BtnWatchOff','WatchText','RbSmart','RbConst','BtnTest','BtnUpdates','VersionText','UpdateBanner','UpdateText','BtnInstallUpdate','EngineList','EngineInfo','QualityValue','BtnTestText','HeaderSub','Scroller') {
     $ui[$n] = $window.FindName($n)
 }
 $window.TaskbarItemInfo = New-Object System.Windows.Shell.TaskbarItemInfo
@@ -539,6 +587,7 @@ $C_WAIT = '#8B8B94'; $C_RUN = '#4C8DFF'; $C_DONE = '#3DDC84'; $C_FAIL = '#FF5A5F
 $Extensions = @('.mp4', '.mkv', '.mov', '.flv')
 
 $script:items = New-Object 'System.Collections.ObjectModel.ObservableCollection[RC.QueueItem]'
+$script:selected = $null
 $ui.Queue.ItemsSource = $script:items
 $script:running = $false
 $script:jobs = New-Object System.Collections.ArrayList
@@ -1162,7 +1211,7 @@ function Start-Hidden([string]$exe, [string]$arguments) {
 
 function Start-Test {
     if ($script:running -or $script:test -or -not $script:ffmpeg -or -not $script:hwReady) { return }
-    $item = $ui.Queue.SelectedItem
+    $item = if ($script:selected -and $script:items.Contains($script:selected)) { $script:selected } else { $null }
     if (-not $item) { $item = $script:items | Where-Object { $_.State -ne 'Failed' } | Select-Object -First 1 }
     if (-not $item) { [System.Windows.MessageBox]::Show('Add a recording first, then click Test.', 'Recording Compressor') | Out-Null; return }
     if (-not $item.Probed) { Probe-Item $item }
@@ -1271,20 +1320,20 @@ function Update-Ui {
     if ($script:running) {
         $ui.BtnStart.Content = 'Stop'
         $ui.BtnStart.IsEnabled = $true
-        $ui.SummaryText.Text = "Compressing $($script:jobs.Count) at once  ·  $finished of $count done  ·  saved $(Fmt-Size $script:savedBytes)"
+        $ui.SummaryText.Text = "$finished of $count done · saved $(Fmt-Size $script:savedBytes)"
         $ui.OverallBar.Value = $overall
         $window.TaskbarItemInfo.ProgressState = 'Normal'
         $window.TaskbarItemInfo.ProgressValue = $overall
     } else {
-        $ui.BtnStart.Content = 'Start compressing'
+        $ui.BtnStart.Content = 'Start'
         $hasFailed = @($script:items | Where-Object { $_.State -eq 'Failed' }).Count -gt 0
         $ui.BtnStart.IsEnabled = $ready -and ($hasPending -or $hasFailed) -and -not $script:test
         [long]$total = 0; foreach ($i in $script:items) { $total += $i.Size }
-        if (-not $script:hwReady -and $script:ffmpeg) { $ui.SummaryText.Text = 'Checking what your hardware can do…' }
-        elseif ($script:test) { $ui.SummaryText.Text = "Testing your settings on 20 seconds of $($script:test.Item.Name)…" }
-        elseif ($count -eq 0) { $ui.SummaryText.Text = 'Add some recordings to get started' }
-        elseif ($script:savedBytes -gt 0) { $ui.SummaryText.Text = "$count recordings  ·  saved $(Fmt-Size $script:savedBytes)" }
-        else { $ui.SummaryText.Text = "$count recordings  ·  $(Fmt-Size $total)" }
+        if (-not $script:hwReady -and $script:ffmpeg) { $ui.SummaryText.Text = 'Checking your hardware…' }
+        elseif ($script:test) { $ui.SummaryText.Text = "Testing 20 seconds…" }
+        elseif ($count -eq 0) { $ui.SummaryText.Text = 'Add recordings to start' }
+        elseif ($script:savedBytes -gt 0) { $ui.SummaryText.Text = "$count recordings · saved $(Fmt-Size $script:savedBytes)" }
+        else { $ui.SummaryText.Text = "$count recordings · $(Fmt-Size $total)" }
         $ui.OverallBar.Value = $overall
         if ($window.TaskbarItemInfo.ProgressState -ne 'Paused') { $window.TaskbarItemInfo.ProgressState = 'None' }
     }
@@ -1601,7 +1650,6 @@ switch ($script:cfg.Mode) { 'constant' { $ui.RbConst.IsChecked = $true } default
 $ui.RbSmart.Add_Checked({ $script:cfg.Mode = 'smart'; Save-Settings })
 $ui.RbConst.Add_Checked({ $script:cfg.Mode = 'constant'; Save-Settings })
 $ui.BtnTest.Add_Click({ Safe { Start-Test } })
-try { if ($big) { $ui.LogoImage.Source = $big } } catch { }
 $ui.VersionText.Text = if ($script:exePath) { "v$(Fmt-Ver $script:appVersion)" } else { 'dev' }
 $ui.BtnUpdates.Add_Click({ Safe { Check-Updates $true } })
 $ui.BtnInstallUpdate.Add_Click({ Safe { Install-Update } })
@@ -1613,7 +1661,7 @@ $ui.BtnStart.Add_Click({ Safe {
     Update-Ui
     Start-Run
 } })
-$ui.BtnClear.Add_Click({ Safe { if (-not $script:running) { $script:items.Clear(); $script:savedBytes = 0; Update-Ui } } })
+$ui.BtnClear.Add_Click({ Safe { if (-not $script:running) { $script:items.Clear(); $script:selected = $null; $script:savedBytes = 0; Update-Ui } } })
 
 $ui.BtnInstall.Add_Click({ Safe {
     try {
@@ -1625,9 +1673,12 @@ $ui.BtnInstall.Add_Click({ Safe {
     }
 } })
 
-$ui.Queue.Add_MouseDoubleClick({ Safe {
-    $item = $ui.Queue.SelectedItem
-    if (-not $item) { return }
+$ui.Queue.Add_PreviewMouseLeftButtonDown({ param($s, $e) Safe {
+    $item = $e.OriginalSource.DataContext
+    if (-not ($item -is [RC.QueueItem])) { return }
+    foreach ($i in $script:items) { if ($i.Selected -and $i -ne $item) { $i.Selected = $false } }
+    $item.Selected = $true; $script:selected = $item
+    if ($e.ClickCount -lt 2) { return }
     if ($item.State -eq 'Failed' -and $item.LogPath -and [IO.File]::Exists($item.LogPath)) { Start-Process notepad.exe -ArgumentList (Q $item.LogPath); return }
     $target = $item.Path
     if (($item.State -eq 'Done' -or $item.State -eq 'Skipped') -and $item.OutPath) { $target = $item.OutPath }
