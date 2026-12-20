@@ -79,13 +79,26 @@ static class Program {
             }
 
             string ps = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"WindowsPowerShell\v1.0\powershell.exe");
+            // Everything the script says goes to startup.log, so a failure before the window opens can't be silent
+            string log = Path.Combine(LocalAppData, "RecordingCompressor", "startup.log");
+            try { File.Delete(log); } catch { }
             ProcessStartInfo psi = new ProcessStartInfo(ps,
-                "-NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + script + "\"");
+                "-NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -Command \"& '" + script.Replace("'", "''") + "' *> '" + log.Replace("'", "''") + "'\"");
             psi.UseShellExecute = false;
             psi.CreateNoWindow = true;
             psi.WorkingDirectory = dir;
             psi.EnvironmentVariables["RC_EXE"] = Assembly.GetExecutingAssembly().Location;
-            Process.Start(psi);
+            Process app = Process.Start(psi);
+            // If it quits within a few seconds, something went wrong before the window could say so: show it
+            if (app.WaitForExit(15000)) {
+                string text = "";
+                try { text = File.ReadAllText(log).Trim(); } catch { }
+                if (app.ExitCode != 0 || text.Length > 0) {
+                    if (text.Length > 1500) text = text.Substring(text.Length - 1500);
+                    MessageBox.Show("Recording Compressor closed while starting.\n\n" + (text.Length > 0 ? text : "Exit code " + app.ExitCode) +
+                        "\n\nThe full log is at " + log, "Recording Compressor", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+            }
         } catch (Exception ex) {
             MessageBox.Show("Recording Compressor couldn't start:\n\n" + ex.Message, "Recording Compressor", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
