@@ -4,6 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 VERSION="$(tr -d '[:space:]' < VERSION)"
 mkdir -p build dist
+python3 tools/check_xaml.py src/RecordingCompressor.ps1   # catches XAML mistakes WPF would only show at launch
 sed "s/@VERSION@/${VERSION}.0/g" src/Launcher.cs > build/Launcher.cs
 cp src/RecordingCompressor.ps1 src/icon.ico build/
 FONT_RES=()

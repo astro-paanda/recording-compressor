@@ -68,10 +68,10 @@ namespace RC {
     <SolidColorBrush x:Key="Text" Color="#EDEDEB"/>
     <SolidColorBrush x:Key="Muted" Color="#A8A8A3"/>
     <SolidColorBrush x:Key="Faint" Color="#8A8A85"/>
-    <SolidColorBrush x:Key="Accent" Color="#3E86F7"/>
+    <SolidColorBrush x:Key="AccentBrush" Color="#3E86F7"/>
     <SolidColorBrush x:Key="Accent2" Color="#2F74EE"/>
     <SolidColorBrush x:Key="AccentText" Color="#8AB6FF"/>
-    <SolidColorBrush x:Key="Well" Color="#4D000000"/>
+    <SolidColorBrush x:Key="WellBrush" Color="#4D000000"/>
     <SolidColorBrush x:Key="WellEdge" Color="#0DFFFFFF"/>
     <SolidColorBrush x:Key="Pick" Color="#21FFFFFF"/>
     <SolidColorBrush x:Key="Wash" Color="#14FFFFFF"/>
@@ -107,7 +107,7 @@ namespace RC {
     </Style>
     <!-- the main action: the one blue -->
     <Style x:Key="Accent" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-      <Setter Property="Background" Value="{StaticResource Accent}"/>
+      <Setter Property="Background" Value="{StaticResource AccentBrush}"/>
       <Setter Property="Foreground" Value="White"/>
       <Setter Property="FontWeight" Value="SemiBold"/>
     </Style>
@@ -130,14 +130,14 @@ namespace RC {
       </Setter>
     </Style>
     <Style x:Key="DockAccent" TargetType="Button" BasedOn="{StaticResource Dock}">
-      <Setter Property="Background" Value="{StaticResource Accent}"/>
+      <Setter Property="Background" Value="{StaticResource AccentBrush}"/>
       <Setter Property="Foreground" Value="White"/>
       <Setter Property="FontWeight" Value="SemiBold"/>
     </Style>
 
     <!-- segmented picker: a dark well with a soft white thumb under the picked one -->
     <Style x:Key="Well" TargetType="Border">
-      <Setter Property="Background" Value="{StaticResource Well}"/>
+      <Setter Property="Background" Value="{StaticResource WellBrush}"/>
       <Setter Property="BorderBrush" Value="{StaticResource WellEdge}"/>
       <Setter Property="BorderThickness" Value="1"/>
       <Setter Property="CornerRadius" Value="17"/>
