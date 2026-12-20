@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Recording Compressor")]
@@ -60,10 +61,58 @@ static class Program {
         return true;
     }
 
+    [DllImport("shell32.dll")] static extern void SHChangeNotify(int eventId, int flags, IntPtr item1, IntPtr item2);
+
+    static object Com(object o, string member, BindingFlags kind, params object[] args) {
+        return o.GetType().InvokeMember(member, kind, null, o, args);
+    }
+
+    // Windows keeps showing an exe's old icon from its cache after the exe changes. Once per version: give the icon
+    // a new file name, point the app's shortcuts (and any desktop shortcut to a RecordingCompressor.exe) at it,
+    // and ask Windows to refresh its icons.
+    static void RefreshIcons() {
+        string v = Assembly.GetExecutingAssembly().GetName().Version.ToString();
+        string mark = Path.Combine(InstallDir, "icon-version.txt");
+        try { if (File.Exists(mark) && File.ReadAllText(mark).Trim() == v) return; } catch { }
+        try {
+            string ico = Path.Combine(InstallDir, "icon-" + v + ".ico");
+            Extract("icon.ico", ico);
+            foreach (string old in Directory.GetFiles(InstallDir, "icon-*.ico")) {
+                if (!string.Equals(old, ico, StringComparison.OrdinalIgnoreCase)) { try { File.Delete(old); } catch { } }
+            }
+            Type t = Type.GetTypeFromProgID("WScript.Shell");
+            object shell = Activator.CreateInstance(t);
+            var links = new System.Collections.Generic.List<string>();
+            links.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "Recording Compressor.lnk"));
+            foreach (Environment.SpecialFolder f in new[] { Environment.SpecialFolder.DesktopDirectory, Environment.SpecialFolder.CommonDesktopDirectory }) {
+                try { links.AddRange(Directory.GetFiles(Environment.GetFolderPath(f), "*.lnk")); } catch { }
+            }
+            foreach (string path in links) {
+                if (!File.Exists(path)) continue;
+                try {
+                    object lnk = t.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, shell, new object[] { path });
+                    string target = (string)Com(lnk, "TargetPath", BindingFlags.GetProperty);
+                    if (string.IsNullOrEmpty(target) || !string.Equals(Path.GetFileName(target), "RecordingCompressor.exe", StringComparison.OrdinalIgnoreCase)) continue;
+                    Com(lnk, "TargetPath", BindingFlags.SetProperty, InstalledExe);
+                    Com(lnk, "WorkingDirectory", BindingFlags.SetProperty, InstallDir);
+                    Com(lnk, "IconLocation", BindingFlags.SetProperty, ico + ",0");
+                    Com(lnk, "Save", BindingFlags.InvokeMethod);
+                } catch { }
+            }
+            SHChangeNotify(0x08000000, 0, IntPtr.Zero, IntPtr.Zero);   // SHCNE_ASSOCCHANGED: refresh icons everywhere
+            try {
+                string ie4 = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "ie4uinit.exe");
+                if (File.Exists(ie4)) Process.Start(new ProcessStartInfo(ie4, "-show") { CreateNoWindow = true, UseShellExecute = false });
+            } catch { }
+            File.WriteAllText(mark, v);
+        } catch { }
+    }
+
     [STAThread]
     static void Main() {
         try {
             if (InstallIfNeeded()) return;
+            RefreshIcons();
 
             string dir = Path.Combine(LocalAppData, "RecordingCompressor", "app");
             Directory.CreateDirectory(dir);
