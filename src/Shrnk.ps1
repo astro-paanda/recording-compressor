@@ -572,7 +572,7 @@ namespace RC {
                     <Border Grid.Column="2" CornerRadius="6" Padding="8,3" Background="{Binding StatusBg}" VerticalAlignment="Center">
                       <TextBlock Text="{Binding Status}" Foreground="{Binding StatusBrush}" FontWeight="SemiBold" FontSize="11.5"/>
                     </Border>
-                    <ProgressBar x:Name="bar" Grid.Row="1" Grid.ColumnSpan="3" Height="2" Minimum="0" Maximum="100" Margin="0,9,0,0"
+                    <ProgressBar x:Name="bar" Grid.Row="1" Grid.ColumnSpan="3" Height="2" Minimum="0" Maximum="100" Margin="0,9,0,0" Visibility="Collapsed"
                                  Value="{Binding Progress, Mode=OneWay}" Foreground="{Binding StatusBrush}"/>
                   </Grid>
                 </Border>
@@ -582,7 +582,7 @@ namespace RC {
                     <Setter TargetName="acts" Property="Opacity" Value="1"/>
                   </Trigger>
                   <DataTrigger Binding="{Binding Selected}" Value="True"><Setter TargetName="row" Property="Background" Value="#17171A"/></DataTrigger>
-                  <DataTrigger Binding="{Binding Progress}" Value="0"><Setter TargetName="bar" Property="Visibility" Value="Collapsed"/></DataTrigger>
+                  <DataTrigger Binding="{Binding StatusBrush}" Value="#4C8DFF"><Setter TargetName="bar" Property="Visibility" Value="Visible"/></DataTrigger>
                 </DataTemplate.Triggers>
               </DataTemplate>
             </ItemsControl.ItemTemplate>
@@ -1884,6 +1884,30 @@ $window.Add_Closing({ param($s, $e)
     if ($window.WindowState -eq 'Normal') { $script:cfg.Win = @{ L = $window.Left; T = $window.Top; W = $window.Width; H = $window.Height } }
     Save-Settings
 })
+
+# ------------------------------------------------------------------ design preview
+# A file named demo.txt containing "on" next to Shrnk.exe fills the list with sample rows in every state,
+# so the design can be checked without compressing anything. Nothing is read or written.
+try {
+    $demo = if ($script:exePath) { Join-Path ([IO.Path]::GetDirectoryName($script:exePath)) 'demo.txt' } else { $null }
+    if ($demo -and [IO.File]::Exists($demo) -and ([IO.File]::ReadAllText($demo).Trim() -eq 'on')) {
+        $rows = @(
+            @('FH6 - Ram Chance Again.mp4', 'Done', '71% smaller', $C_DONE, 100, '5.16 GB  →  1.49 GB  ·  6 audio tracks kept'),
+            @('FH6 - Jeff Gordon.mp4', 'Demo', '47%', $C_RUN, 47, '3.4x speed  ·  about 1:20 left  ·  3.10 GB  ·  1:48  ·  6 audio tracks'),
+            @('FH6 - Vo Likes My Skin.mp4', 'Waiting', 'Queued', $C_WAIT, 0, '3.80 GB  ·  2:12  ·  6 audio tracks'),
+            @('FH6 - Driving Issues.mp4', 'Waiting', 'Queued', $C_WAIT, 0, '1.18 GB  ·  0:41  ·  6 audio tracks'),
+            @('Punch Sexy Girl and Friend.mkv', 'Failed', 'Failed', $C_FAIL, 0, 'FFmpeg: Could not open encoder  ·  double-click for the log'),
+            @('FH6 - Ram Chance.mp4', 'Skipped', 'Already done', $C_SKIP, 100, 'Already compressed'))
+        foreach ($r in $rows) {
+            $it = New-Object RC.QueueItem
+            $it.Name = $r[0]; $it.Path = 'demo:' + $r[0]; $it.Probed = $true; $it.Detail = $r[5]; $it.BaseDetail = $r[5]
+            Set-State $it $r[1] $r[2] $r[3]; $it.Progress = $r[4]
+            $script:items.Add($it)
+        }
+        $script:items[1].Selected = $true; $script:selected = $script:items[1]
+        $script:savedBytes = [long]3670016000
+    }
+} catch { }
 
 # ------------------------------------------------------------------ go
 Refresh-Tools
