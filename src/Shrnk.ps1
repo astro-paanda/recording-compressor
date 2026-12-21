@@ -1,6 +1,5 @@
-﻿# Recording Compressor - a small Windows app that shrinks OBS recordings with NVENC.
+﻿# Shrnk - a small Windows app that shrinks OBS recordings with your GPU.
 # Keeps every audio track (copied bit-for-bit), never touches the originals.
-# Launch with "Recording Compressor.bat".
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Windows.Forms, System.IO.Compression, System.IO.Compression.FileSystem
@@ -8,7 +7,7 @@ Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, Sys
 function Show-Error($err) {
     $msg = "$err"
     if ($err.InvocationInfo) { $msg += "`n`n" + $err.InvocationInfo.PositionMessage }
-    [System.Windows.MessageBox]::Show($msg, 'Recording Compressor - error', 'OK', 'Error') | Out-Null
+    [System.Windows.MessageBox]::Show($msg, 'Shrnk - error', 'OK', 'Error') | Out-Null
 }
 
 try {
@@ -54,7 +53,7 @@ namespace RC {
 [xml]$xaml = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Recording Compressor" Width="496" Height="900" MinWidth="420" MinHeight="640"
+        Title="Shrnk" Width="496" Height="900" MinWidth="420" MinHeight="640"
         Background="#0F0F11" Foreground="#ECECF0" FontFamily="Segoe UI Variable Text, Segoe UI" FontSize="13"
         AllowDrop="True" WindowStartupLocation="CenterScreen" UseLayoutRounding="True" TextOptions.TextFormattingMode="Ideal">
   <Window.Resources>
@@ -333,7 +332,7 @@ namespace RC {
         </Button>
       </StackPanel>
       <StackPanel VerticalAlignment="Center">
-        <TextBlock Text="Recording Compressor" FontSize="15" FontWeight="SemiBold" Foreground="{StaticResource TextBrush}" TextTrimming="CharacterEllipsis"/>
+        <TextBlock Text="Shrnk" FontSize="15" FontWeight="SemiBold" Foreground="{StaticResource TextBrush}" TextTrimming="CharacterEllipsis"/>
         <TextBlock x:Name="HeaderSub" Text="Every audio track kept · originals never touched" FontSize="12" Foreground="{StaticResource FaintBrush}" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
       </StackPanel>
     </DockPanel>
@@ -592,7 +591,7 @@ namespace RC {
 </Window>
 '@
 
-[RC.Native]::SetAppId('RecordingCompressor.App')
+[RC.Native]::SetAppId('Shrnk.App')
 $window = [Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
 $iconPath = Join-Path $PSScriptRoot 'icon.ico'
 if ([IO.File]::Exists($iconPath)) {
@@ -634,8 +633,13 @@ $script:installProc = $null
 $script:ffmpeg = $null; $script:ffprobe = $null
 
 # ------------------------------------------------------------------ settings
-$settingsDir  = Join-Path $env:APPDATA 'RecordingCompressor'
+$settingsDir  = Join-Path $env:APPDATA 'Shrnk'
 $settingsFile = Join-Path $settingsDir 'settings.json'
+# settings from before the rename (Recording Compressor) carry over
+$oldSettings = Join-Path $env:APPDATA 'RecordingCompressor\settings.json'
+if (-not [IO.File]::Exists($settingsFile) -and [IO.File]::Exists($oldSettings)) {
+    try { [void][IO.Directory]::CreateDirectory($settingsDir); [IO.File]::Copy($oldSettings, $settingsFile) } catch { }
+}
 $script:cfg = @{ CQ = 22; Codec = 'hevc'; OutDir = ''; Speed = 'balanced'; Jobs = 2; WatchDir = ''; Mode = 'smart'; Engine = ''; HwSig = ''; HwProbes = @{}; ShowAdv = $false }
 if ([IO.File]::Exists($settingsFile)) {
     try {
@@ -1118,7 +1122,7 @@ function Remove-Temp([string]$path) {
 
 function Write-FailLog($job, [string]$why, [string]$err) {
     try {
-        $dir = Join-Path $env:LOCALAPPDATA 'RecordingCompressor\logs'
+        $dir = Join-Path $env:LOCALAPPDATA 'Shrnk\logs'
         [void][IO.Directory]::CreateDirectory($dir)
         $log = Join-Path $dir ([IO.Path]::GetFileNameWithoutExtension($job.Item.Path) + '.txt')
         $text = "File: $($job.Item.Path)`r`nWhen: $([DateTime]::Now)`r`nProblem: $why`r`nAttempt: $($job.Attempt)`r`n`r`nffmpeg $($job.Args)`r`n`r`n--- FFmpeg output ---`r`n$err"
@@ -1254,11 +1258,11 @@ function Start-Test {
     if ($script:running -or $script:test -or -not $script:ffmpeg -or -not $script:hwReady) { return }
     $item = if ($script:selected -and $script:items.Contains($script:selected)) { $script:selected } else { $null }
     if (-not $item) { $item = $script:items | Where-Object { $_.State -ne 'Failed' } | Select-Object -First 1 }
-    if (-not $item) { [System.Windows.MessageBox]::Show('Add a recording first, then click Test.', 'Recording Compressor') | Out-Null; return }
+    if (-not $item) { [System.Windows.MessageBox]::Show('Add a recording first, then click Test.', 'Shrnk') | Out-Null; return }
     if (-not $item.Probed) { Probe-Item $item }
     if ($item.Duration -le 0) { return }
     $len = [math]::Min(20, $item.Duration)
-    $dir = Join-Path $env:TEMP 'RecordingCompressor'
+    $dir = Join-Path $env:TEMP 'Shrnk'
     [void][IO.Directory]::CreateDirectory($dir)
     $script:test = @{
         Item = $item; Len = $len; Start = [math]::Max(0, $item.Duration / 2 - $len / 2)
@@ -1304,7 +1308,7 @@ function Step-Test {
         if ($code -ne 0) {
             if ($t.Attempt -eq 0) { $t.Attempt = 1; Launch-TestSample; return }
             $script:test = $null; Update-Ui
-            [System.Windows.MessageBox]::Show("The test encode failed.`n`nFFmpeg: $last", 'Recording Compressor') | Out-Null
+            [System.Windows.MessageBox]::Show("The test encode failed.`n`nFFmpeg: $last", 'Shrnk') | Out-Null
             return
         }
         $t.Phase = 'compare'
@@ -1317,7 +1321,7 @@ function Step-Test {
     $script:test = $null
     Update-Ui
     if ($code -ne 0) {
-        [System.Windows.MessageBox]::Show("Couldn't build the comparison video.`n`nFFmpeg: $last", 'Recording Compressor') | Out-Null
+        [System.Windows.MessageBox]::Show("Couldn't build the comparison video.`n`nFFmpeg: $last", 'Shrnk') | Out-Null
         return
     }
     $sampleBytes = (New-Object IO.FileInfo $t.Sample).Length
@@ -1413,13 +1417,13 @@ function Get-DownloadsDir {
     return (Join-Path $env:USERPROFILE 'Downloads')
 }
 
-$script:ghRepo = 'astro-paanda/recording-compressor'
+$script:ghRepo = 'astro-paanda/recording-compressor'   # GitHub redirects here if the repo is ever renamed
 
 function Find-GitHubUpdate {
     try {
         [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
         $req = [Net.HttpWebRequest]::Create("https://api.github.com/repos/$($script:ghRepo)/releases/latest")
-        $req.UserAgent = 'RecordingCompressor'; $req.Accept = 'application/vnd.github+json'; $req.Timeout = 6000
+        $req.UserAgent = 'Shrnk'; $req.Accept = 'application/vnd.github+json'; $req.Timeout = 6000
         $resp = $req.GetResponse()
         try { $json = (New-Object IO.StreamReader($resp.GetResponseStream())).ReadToEnd() } finally { $resp.Close() }
         $rel = $json | ConvertFrom-Json
@@ -1436,9 +1440,9 @@ function Get-ExeFromZip([string]$zip, [string]$dir) {
     [void][IO.Directory]::CreateDirectory($dir)
     $z = [IO.Compression.ZipFile]::OpenRead($zip)
     try {
-        $entry = $z.Entries | Where-Object { $_.Name -ieq 'RecordingCompressor.exe' } | Select-Object -First 1
+        $entry = $z.Entries | Where-Object { $_.Name -ieq 'Shrnk.exe' -or $_.Name -ieq 'RecordingCompressor.exe' } | Select-Object -First 1
         if (-not $entry) { return $null }
-        $exe = Join-Path $dir 'RecordingCompressor.exe'
+        $exe = Join-Path $dir 'Shrnk.exe'
         [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $exe, $true)
         return $exe
     } finally { $z.Dispose() }
@@ -1450,9 +1454,9 @@ function Find-Update {
     if ($gh) { return $gh }
     $dl = Get-DownloadsDir
     if (-not [IO.Directory]::Exists($dl)) { return $null }
-    $stage = Join-Path $env:LOCALAPPDATA 'RecordingCompressor\update'
+    $stage = Join-Path $env:LOCALAPPDATA 'Shrnk\update'
     $best = $null
-    foreach ($f in [IO.Directory]::GetFiles($dl, 'RecordingCompressor*')) {
+    foreach ($f in @([IO.Directory]::GetFiles($dl, 'Shrnk*')) + @([IO.Directory]::GetFiles($dl, 'RecordingCompressor*'))) {
         $ext = [IO.Path]::GetExtension($f).ToLower()
         $exe = $null
         try {
@@ -1461,11 +1465,11 @@ function Find-Update {
             } elseif ($ext -eq '.zip') {
                 $z = [IO.Compression.ZipFile]::OpenRead($f)
                 try {
-                    $entry = $z.Entries | Where-Object { $_.Name -ieq 'RecordingCompressor.exe' } | Select-Object -First 1
+                    $entry = $z.Entries | Where-Object { $_.Name -ieq 'Shrnk.exe' -or $_.Name -ieq 'RecordingCompressor.exe' } | Select-Object -First 1
                     if ($entry) {
                         $dir = Join-Path $stage ([IO.Path]::GetFileNameWithoutExtension($f))
                         [void][IO.Directory]::CreateDirectory($dir)
-                        $exe = Join-Path $dir 'RecordingCompressor.exe'
+                        $exe = Join-Path $dir 'Shrnk.exe'
                         [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $exe, $true)
                     }
                 } finally { $z.Dispose() }
@@ -1497,8 +1501,8 @@ function Check-Updates([bool]$manual) {
         if ($manual) {
             $msg = if ($script:exePath) {
                 "You're on the latest version ($(Fmt-Ver $script:appVersion))."
-            } else { 'Updates only work when the app is opened from RecordingCompressor.exe.' }
-            [System.Windows.MessageBox]::Show($msg, 'Recording Compressor') | Out-Null
+            } else { 'Updates only work when the app is opened from Shrnk.exe.' }
+            [System.Windows.MessageBox]::Show($msg, 'Shrnk') | Out-Null
         }
     }
 }
@@ -1506,33 +1510,33 @@ function Check-Updates([bool]$manual) {
 function Install-Update {
     if (-not $script:update) { return }
     if ($script:running -or $script:test) {
-        [System.Windows.MessageBox]::Show('Stop or finish the current compressing first, then install the update.', 'Recording Compressor') | Out-Null
+        [System.Windows.MessageBox]::Show('Stop or finish the current compressing first, then install the update.', 'Shrnk') | Out-Null
         return
     }
     if ($script:update.Source -eq 'GitHub' -and -not $script:update.Exe) {
         try {
             $ui.UpdateText.Text = 'Downloading the update…'
             [System.Windows.Forms.Application]::DoEvents()
-            $dir = Join-Path $env:LOCALAPPDATA ('RecordingCompressor\update\' + (Fmt-Ver $script:update.Version))
+            $dir = Join-Path $env:LOCALAPPDATA ('Shrnk\update\' + (Fmt-Ver $script:update.Version))
             [void][IO.Directory]::CreateDirectory($dir)
-            $zip = Join-Path $dir 'RecordingCompressor.zip'
+            $zip = Join-Path $dir 'Shrnk.zip'
             $wc = New-Object Net.WebClient
-            $wc.Headers.Add('User-Agent', 'RecordingCompressor')
+            $wc.Headers.Add('User-Agent', 'Shrnk')
             $wc.DownloadFile($script:update.Url, $zip)
             $newExe = Get-ExeFromZip $zip $dir
-            if (-not $newExe) { throw 'The download did not contain RecordingCompressor.exe' }
+            if (-not $newExe) { throw 'The download did not contain the app' }
             $got = [version]([Diagnostics.FileVersionInfo]::GetVersionInfo($newExe).FileVersion)
             if ($got -le $script:appVersion) { throw "The download is version $(Fmt-Ver $got), not newer" }
             $script:update.Exe = $newExe
         } catch {
             $ui.UpdateText.Text = "Update available: $($script:update.Title)"
-            [System.Windows.MessageBox]::Show("Couldn't download the update: $($_.Exception.Message)", 'Recording Compressor') | Out-Null
+            [System.Windows.MessageBox]::Show("Couldn't download the update: $($_.Exception.Message)", 'Shrnk') | Out-Null
             return
         }
     }
     $exe = $script:exePath
     if (-not $exe -or -not [IO.File]::Exists($exe)) {
-        $exe = Join-Path $env:LOCALAPPDATA 'Programs\RecordingCompressor\RecordingCompressor.exe'
+        $exe = Join-Path $env:LOCALAPPDATA 'Programs\Shrnk\Shrnk.exe'
         [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($exe))
     }
     $old = $exe + '.old'
@@ -1542,7 +1546,7 @@ function Install-Update {
         [IO.File]::Copy($script:update.Exe, $exe, $true)
     } catch {
         try { if (-not [IO.File]::Exists($exe) -and [IO.File]::Exists($old)) { [IO.File]::Move($old, $exe) } } catch { }
-        [System.Windows.MessageBox]::Show("Couldn't install the update: $($_.Exception.Message)", 'Recording Compressor') | Out-Null
+        [System.Windows.MessageBox]::Show("Couldn't install the update: $($_.Exception.Message)", 'Shrnk') | Out-Null
         return
     }
     Save-Settings
@@ -1778,7 +1782,7 @@ $ui.Queue.Add_PreviewMouseLeftButtonDown({ param($s, $e) Safe {
 
 $window.Add_Closing({ param($s, $e)
     if ($script:running) {
-        $r = [System.Windows.MessageBox]::Show('A video is still compressing. Stop and close?', 'Recording Compressor', 'YesNo', 'Question')
+        $r = [System.Windows.MessageBox]::Show('A video is still compressing. Stop and close?', 'Shrnk', 'YesNo', 'Question')
         if ($r -ne 'Yes') { $e.Cancel = $true; return }
         Stop-Run
     }

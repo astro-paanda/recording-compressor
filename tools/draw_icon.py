@@ -1,4 +1,4 @@
-# Recording Compressor's icon, drawn as a sibling of Ricochet 34's "Night" icon: the same near-black tile,
+# Shrnk's icon, drawn as a sibling of Ricochet 34's "Night" icon: the same near-black tile,
 # hairline edge, top light and white bar, and the same two-tone blue ribbon strokes.
 # Ricochet's glyph bounces off a bar; this one presses down onto it from both sides.
 import os, sys, cairocffi as cairo
@@ -28,10 +28,13 @@ def draw(S):
     rrect(ctx, .5, .5, 99, 99, 21.5); ctx.set_source_rgba(1, 1, 1, .10); ctx.set_line_width(1); ctx.stroke()
     # the bar (Ricochet's is at the top; here it's what everything presses down to)
     bh = 6 if small else 4.5
-    rrect(ctx, 33, 50 - bh/2, 34, bh, bh/2); ctx.set_source_rgb(*hexrgb('#f4f4f7')); ctx.fill()
+    rrect(ctx, 34, 50 - bh/2, 32, bh, bh/2); ctx.set_source_rgb(*hexrgb('#f4f4f7')); ctx.fill()   # Ricochet's bar: 32 x 4.5
     # two chevrons, each a folded ribbon: deep blue on one side, bright on the other
-    ctx.set_line_cap(cairo.LINE_CAP_ROUND); ctx.set_line_width(13 if small else 11.5)
-    gap, w, h = 9.5, 16.5, 13
+    lw = 13 if small else 11.5
+    ctx.set_line_cap(cairo.LINE_CAP_ROUND); ctx.set_line_width(lw)
+    # Ricochet leaves 3.75 between the bottom of its bar and the top edge of the stroke; same here, on both sides
+    gap = bh/2 + 3.75 + lw/2
+    w, h = 16.5, 13
     for d in (-1, 1):
         tip = 50 + d * gap; end = tip + d * h
         ctx.move_to(50 - w, end); ctx.line_to(50, tip)

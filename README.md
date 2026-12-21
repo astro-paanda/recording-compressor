@@ -1,4 +1,6 @@
-# Recording Compressor
+# Shrnk
+
+*Formerly Recording Compressor.*
 
 <img src="src/icon.png" width="96" align="right">
 
@@ -17,8 +19,8 @@ A small Windows app that shrinks OBS gameplay recordings with your GPU's video e
 
 ## Install
 
-1. Download `RecordingCompressor.zip` from the [latest release](../../releases/latest) and run `RecordingCompressor.exe` from it. If Windows shows "Windows protected your PC", choose **More info → Run anyway** (the app isn't code-signed).
-2. On first run it installs itself to `%LOCALAPPDATA%\Programs\RecordingCompressor` and adds Start menu and desktop shortcuts. Use those from then on.
+1. Download `Shrnk.zip` from the [latest release](../../releases/latest) and run `Shrnk.exe` from it. If Windows shows "Windows protected your PC", choose **More info → Run anyway** (the app isn't code-signed).
+2. On first run it installs itself to `%LOCALAPPDATA%\Programs\Shrnk` and adds Start menu and desktop shortcuts. Use those from then on.
 3. If FFmpeg isn't installed, click **Install FFmpeg** in the app (uses `winget install Gyan.FFmpeg`).
 
 ## Hardware
@@ -37,11 +39,11 @@ On first launch the app runs a tiny test encode for each option and only offers 
 ## Releasing a new version
 
 1. Make the changes, write what changed in `RELEASE_NOTES.md`, and bump `VERSION`.
-2. Push to `main`. The **Release** workflow builds `RecordingCompressor.zip` and publishes release `v<VERSION>`.
+2. Push to `main`. The **Release** workflow builds `Shrnk.zip` and publishes release `v<VERSION>`.
 3. Installed copies pick it up on their next update check (at launch, every 30 minutes, or via **Check for updates**).
 
 To build locally instead, run `./build.sh` (needs `mono-mcs` and `mono-devel`).
 
 ## How it's built
 
-`src/RecordingCompressor.ps1` is the whole app (PowerShell + WPF). `src/Launcher.cs` compiles to a tiny `.exe` that embeds the script and icon, unpacks them to `%LOCALAPPDATA%\RecordingCompressor\app`, and starts the app with no console window.
+`src/Shrnk.ps1` is the whole app (PowerShell + WPF). `src/Launcher.cs` compiles to a tiny `.exe` that embeds the script and icon, unpacks them to `%LOCALAPPDATA%\Shrnk\app`, and starts the app with no console window.

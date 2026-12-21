@@ -5,16 +5,16 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
-[assembly: AssemblyTitle("Recording Compressor")]
-[assembly: AssemblyProduct("Recording Compressor")]
+[assembly: AssemblyTitle("Shrnk")]
+[assembly: AssemblyProduct("Shrnk")]
 [assembly: AssemblyDescription("Compresses OBS recordings with your GPU while keeping every audio track")]
 [assembly: AssemblyVersion("@VERSION@")]
 [assembly: AssemblyFileVersion("@VERSION@")]
 
 static class Program {
     static string LocalAppData { get { return Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData); } }
-    static string InstallDir { get { return Path.Combine(LocalAppData, "Programs", "RecordingCompressor"); } }
-    static string InstalledExe { get { return Path.Combine(InstallDir, "RecordingCompressor.exe"); } }
+    static string InstallDir { get { return Path.Combine(LocalAppData, "Programs", "Shrnk"); } }
+    static string InstalledExe { get { return Path.Combine(InstallDir, "Shrnk.exe"); } }
 
     static void Extract(string name, string dest) {
         using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream(name))
@@ -34,12 +34,12 @@ static class Program {
             lt.InvokeMember("TargetPath", BindingFlags.SetProperty, null, lnk, new object[] { target });
             lt.InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, lnk, new object[] { Path.GetDirectoryName(target) });
             lt.InvokeMember("IconLocation", BindingFlags.SetProperty, null, lnk, new object[] { target + ",0" });
-            lt.InvokeMember("Description", BindingFlags.SetProperty, null, lnk, new object[] { "Recording Compressor" });
+            lt.InvokeMember("Description", BindingFlags.SetProperty, null, lnk, new object[] { "Shrnk" });
             lt.InvokeMember("Save", BindingFlags.InvokeMethod, null, lnk, null);
         } catch { }
     }
 
-    // Copies this exe to %LOCALAPPDATA%\Programs\RecordingCompressor (if it's newer) and adds shortcuts,
+    // Copies this exe to %LOCALAPPDATA%\Programs\Shrnk (if it's newer) and adds shortcuts,
     // so the app always runs from a place that exists and that updates can replace.
     // Returns true when it handed off to the installed copy.
     static bool InstallIfNeeded() {
@@ -52,10 +52,10 @@ static class Program {
             Directory.CreateDirectory(InstallDir);
             try { File.Copy(me, InstalledExe, true); } catch (IOException) { if (!File.Exists(InstalledExe)) return false; }
         }
-        string startMenu = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "Recording Compressor.lnk");
+        string startMenu = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "Shrnk.lnk");
         Shortcut(startMenu, InstalledExe);
         if (firstInstall) {
-            Shortcut(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "Recording Compressor.lnk"), InstalledExe);
+            Shortcut(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "Shrnk.lnk"), InstalledExe);
         }
         Process.Start(new ProcessStartInfo(InstalledExe) { UseShellExecute = true, WorkingDirectory = InstallDir });
         return true;
@@ -68,7 +68,7 @@ static class Program {
     }
 
     // Windows keeps showing an exe's old icon from its cache after the exe changes. Once per version: give the icon
-    // a new file name, point the app's shortcuts (and any desktop shortcut to a RecordingCompressor.exe) at it,
+    // a new file name, point the app's shortcuts (and any desktop shortcut to the app, under its old name too) at it,
     // and ask Windows to refresh its icons.
     static void RefreshIcons() {
         string v = Assembly.GetExecutingAssembly().GetName().Version.ToString();
@@ -83,7 +83,7 @@ static class Program {
             Type t = Type.GetTypeFromProgID("WScript.Shell");
             object shell = Activator.CreateInstance(t);
             var links = new System.Collections.Generic.List<string>();
-            links.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "Recording Compressor.lnk"));
+            links.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "Shrnk.lnk"));
             foreach (Environment.SpecialFolder f in new[] { Environment.SpecialFolder.DesktopDirectory, Environment.SpecialFolder.CommonDesktopDirectory }) {
                 try { links.AddRange(Directory.GetFiles(Environment.GetFolderPath(f), "*.lnk")); } catch { }
             }
@@ -92,13 +92,22 @@ static class Program {
                 try {
                     object lnk = t.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, shell, new object[] { path });
                     string target = (string)Com(lnk, "TargetPath", BindingFlags.GetProperty);
-                    if (string.IsNullOrEmpty(target) || !string.Equals(Path.GetFileName(target), "RecordingCompressor.exe", StringComparison.OrdinalIgnoreCase)) continue;
+                    string tn = string.IsNullOrEmpty(target) ? "" : Path.GetFileName(target);
+                    if (!string.Equals(tn, "Shrnk.exe", StringComparison.OrdinalIgnoreCase) && !string.Equals(tn, "RecordingCompressor.exe", StringComparison.OrdinalIgnoreCase)) continue;
                     Com(lnk, "TargetPath", BindingFlags.SetProperty, InstalledExe);
                     Com(lnk, "WorkingDirectory", BindingFlags.SetProperty, InstallDir);
                     Com(lnk, "IconLocation", BindingFlags.SetProperty, ico + ",0");
                     Com(lnk, "Save", BindingFlags.InvokeMethod);
                 } catch { }
             }
+            // the app used to be called Recording Compressor: rename its desktop shortcut, drop the old Start menu one
+            try {
+                string desk = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+                string oldDesk = Path.Combine(desk, "Recording Compressor.lnk"), newDesk = Path.Combine(desk, "Shrnk.lnk");
+                if (File.Exists(oldDesk)) { if (File.Exists(newDesk)) File.Delete(oldDesk); else File.Move(oldDesk, newDesk); }
+                string oldStart = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "Recording Compressor.lnk");
+                if (File.Exists(oldStart)) File.Delete(oldStart);
+            } catch { }
             SHChangeNotify(0x08000000, 0, IntPtr.Zero, IntPtr.Zero);   // SHCNE_ASSOCCHANGED: refresh icons everywhere
             try {
                 string ie4 = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "ie4uinit.exe");
@@ -114,10 +123,10 @@ static class Program {
             if (InstallIfNeeded()) return;
             RefreshIcons();
 
-            string dir = Path.Combine(LocalAppData, "RecordingCompressor", "app");
+            string dir = Path.Combine(LocalAppData, "Shrnk", "app");
             Directory.CreateDirectory(dir);
-            string script = Path.Combine(dir, "RecordingCompressor.ps1");
-            Extract("RecordingCompressor.ps1", script);
+            string script = Path.Combine(dir, "Shrnk.ps1");
+            Extract("Shrnk.ps1", script);
             Extract("icon.ico", Path.Combine(dir, "icon.ico"));
             string fonts = Path.Combine(dir, "fonts");
             Directory.CreateDirectory(fonts);
@@ -129,7 +138,7 @@ static class Program {
 
             string ps = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"WindowsPowerShell\v1.0\powershell.exe");
             // Everything the script says goes to startup.log, so a failure before the window opens can't be silent
-            string log = Path.Combine(LocalAppData, "RecordingCompressor", "startup.log");
+            string log = Path.Combine(LocalAppData, "Shrnk", "startup.log");
             try { File.Delete(log); } catch { }
             ProcessStartInfo psi = new ProcessStartInfo(ps,
                 "-NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -Command \"& '" + script.Replace("'", "''") + "' *> '" + log.Replace("'", "''") + "'\"");
@@ -144,12 +153,12 @@ static class Program {
                 try { text = File.ReadAllText(log).Trim(); } catch { }
                 if (app.ExitCode != 0 || text.Length > 0) {
                     if (text.Length > 1500) text = text.Substring(text.Length - 1500);
-                    MessageBox.Show("Recording Compressor closed while starting.\n\n" + (text.Length > 0 ? text : "Exit code " + app.ExitCode) +
-                        "\n\nThe full log is at " + log, "Recording Compressor", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    MessageBox.Show("Shrnk closed while starting.\n\n" + (text.Length > 0 ? text : "Exit code " + app.ExitCode) +
+                        "\n\nThe full log is at " + log, "Shrnk", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 }
             }
         } catch (Exception ex) {
-            MessageBox.Show("Recording Compressor couldn't start:\n\n" + ex.Message, "Recording Compressor", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show("Shrnk couldn't start:\n\n" + ex.Message, "Shrnk", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
 }

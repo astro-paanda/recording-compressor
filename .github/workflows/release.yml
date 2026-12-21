@@ -1,6 +1,6 @@
 name: Release
 
-# Builds RecordingCompressor.zip and publishes a GitHub release whenever VERSION
+# Builds Shrnk.zip and publishes a GitHub release whenever VERSION
 # changes to a number that hasn't been released yet. The app's updater reads these releases.
 on:
   push:
@@ -48,6 +48,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "v${{ steps.v.outputs.version }}" dist/RecordingCompressor.zip \
+          gh release create "v${{ steps.v.outputs.version }}" dist/Shrnk.zip \
             --title "Version ${{ steps.v.outputs.short }}" \
             --notes-file RELEASE_NOTES.md
