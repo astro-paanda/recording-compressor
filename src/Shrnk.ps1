@@ -34,6 +34,7 @@ namespace RC {
         public string BaseDetail = "";
         public string OutPath = "";
         public string LogPath = "";
+        private string _sbg = "#1AFFFFFF"; public string StatusBg { get { return _sbg; } set { _sbg = value; Raise("StatusBg"); } }
         private bool _sel; public bool Selected { get { return _sel; } set { _sel = value; Raise("Selected"); } }
     }
     public static class Native {
@@ -167,6 +168,30 @@ namespace RC {
                 <Setter Property="Foreground" Value="White"/>
               </Trigger>
               <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.4"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <!-- a small square icon button (row actions) -->
+    <Style x:Key="IconBtn" TargetType="Button">
+      <Setter Property="Foreground" Value="{StaticResource MutedBrush}"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Width" Value="28"/>
+      <Setter Property="Height" Value="28"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="b" Background="Transparent" CornerRadius="6">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="b" Property="Background" Value="{StaticResource SoftBrush}"/>
+                <Setter Property="Foreground" Value="{StaticResource TextBrush}"/>
+              </Trigger>
+              <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.35"/></Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
         </Setter.Value>
@@ -363,19 +388,19 @@ namespace RC {
           <TextBlock Text="Preset" Style="{StaticResource SecHead}"/>
         </DockPanel>
         <UniformGrid Columns="3">
-          <RadioButton x:Name="RbPBest" GroupName="preset" Style="{StaticResource Tile}" Margin="0,0,4,0">
+          <RadioButton x:Name="RbPBest" GroupName="preset" Style="{StaticResource Tile}" Margin="0,0,4,0" ToolTip="Quality 18 · slowest, most careful encoding · every frame the same quality">
             <StackPanel>
               <TextBlock Text="Best quality" FontSize="13" FontWeight="SemiBold"/>
               <TextBlock Text="Biggest files" FontSize="11.5" Foreground="{StaticResource FaintBrush}" Margin="0,3,0,0"/>
             </StackPanel>
           </RadioButton>
-          <RadioButton x:Name="RbPBal" GroupName="preset" Style="{StaticResource Tile}" Margin="4,0">
+          <RadioButton x:Name="RbPBal" GroupName="preset" Style="{StaticResource Tile}" Margin="4,0" ToolTip="Quality 21 · balanced speed · smart bit allocation. Hard to tell from the original.">
             <StackPanel>
               <TextBlock Text="Balanced" FontSize="13" FontWeight="SemiBold"/>
               <TextBlock Text="Recommended" FontSize="11.5" Foreground="{StaticResource FaintBrush}" Margin="0,3,0,0"/>
             </StackPanel>
           </RadioButton>
-          <RadioButton x:Name="RbPSmall" GroupName="preset" Style="{StaticResource Tile}" Margin="4,0,0,0">
+          <RadioButton x:Name="RbPSmall" GroupName="preset" Style="{StaticResource Tile}" Margin="4,0,0,0" ToolTip="Quality 25 · balanced speed · smart bit allocation. Noticeably smaller files.">
             <StackPanel>
               <TextBlock Text="Smallest" FontSize="13" FontWeight="SemiBold"/>
               <TextBlock Text="Still looks good" FontSize="11.5" Foreground="{StaticResource FaintBrush}" Margin="0,3,0,0"/>
@@ -493,10 +518,10 @@ namespace RC {
         <!-- recordings: the main thing; an empty state until there's something in it -->
         <DockPanel Margin="0,28,0,12">
           <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-            <Button x:Name="BtnAddMore" Content="Add" Style="{StaticResource Link}" Margin="0,0,16,0"/>
+            <Button x:Name="BtnAddMore" Content="Add" Style="{StaticResource Link}" Margin="0,0,16,0" ToolTip="Add recordings (Ctrl+O)"/>
             <Button x:Name="BtnClear" Content="Clear" Style="{StaticResource Link}"/>
           </StackPanel>
-          <TextBlock Text="Recordings" Style="{StaticResource SecHead}"/>
+          <TextBlock x:Name="RecTitle" Text="Recordings" Style="{StaticResource SecHead}"/>
         </DockPanel>
         <Grid>
           <Border x:Name="EmptyText" Style="{StaticResource Group}" Height="220">
@@ -520,33 +545,45 @@ namespace RC {
           <ItemsControl x:Name="Queue" Foreground="{StaticResource TextBrush}" Margin="-10,0">
             <ItemsControl.ItemTemplate>
               <DataTemplate>
-                <Border CornerRadius="8" Padding="10,10,10,10" Cursor="Hand" ToolTip="Click to pick it for Test · double-click to show in File Explorer">
-                  <Border.Style>
-                    <Style TargetType="Border">
-                      <Setter Property="Background" Value="Transparent"/>
-                      <Style.Triggers>
-                        <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#0AFFFFFF"/></Trigger>
-                        <DataTrigger Binding="{Binding Selected}" Value="True"><Setter Property="Background" Value="#17171A"/></DataTrigger>
-                      </Style.Triggers>
-                    </Style>
-                  </Border.Style>
+                <Border x:Name="row" CornerRadius="8" Padding="10,9,8,9" Cursor="Hand" Background="Transparent">
                   <Grid>
                     <Grid.ColumnDefinitions>
                       <ColumnDefinition Width="*"/>
+                      <ColumnDefinition Width="Auto"/>
                       <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
                     <Grid.RowDefinitions>
                       <RowDefinition Height="Auto"/>
                       <RowDefinition Height="Auto"/>
-                      <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
-                    <TextBlock Text="{Binding Name}" FontWeight="Medium" FontSize="13" Foreground="#ECECF0" TextTrimming="CharacterEllipsis"/>
-                    <TextBlock Grid.Column="1" Text="{Binding Status}" Foreground="{Binding StatusBrush}" FontWeight="SemiBold" FontSize="12" Margin="10,0,0,0"/>
-                    <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Text="{Binding Detail}" Foreground="#8B8B94" FontSize="12" Margin="0,3,0,8" TextTrimming="CharacterEllipsis"/>
-                    <ProgressBar Grid.Row="2" Grid.ColumnSpan="2" Height="2" Minimum="0" Maximum="100"
+                    <StackPanel VerticalAlignment="Center" Margin="0,0,10,0">
+                      <TextBlock Text="{Binding Name}" FontWeight="Medium" FontSize="13" Foreground="#ECECF0" TextTrimming="CharacterEllipsis"/>
+                      <TextBlock Text="{Binding Detail}" Foreground="#8B8B94" FontSize="12" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"/>
+                    </StackPanel>
+                    <!-- shows on hover: show in folder, remove -->
+                    <StackPanel x:Name="acts" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Opacity="0" Margin="0,0,6,0">
+                      <Button Tag="show" Style="{StaticResource IconBtn}" ToolTip="Show in File Explorer">
+                        <TextBlock Text="&#xE838;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="12"/>
+                      </Button>
+                      <Button Tag="remove" Style="{StaticResource IconBtn}" ToolTip="Remove from the list (Delete)">
+                        <TextBlock Text="&#xE711;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11"/>
+                      </Button>
+                    </StackPanel>
+                    <Border Grid.Column="2" CornerRadius="6" Padding="8,3" Background="{Binding StatusBg}" VerticalAlignment="Center">
+                      <TextBlock Text="{Binding Status}" Foreground="{Binding StatusBrush}" FontWeight="SemiBold" FontSize="11.5"/>
+                    </Border>
+                    <ProgressBar x:Name="bar" Grid.Row="1" Grid.ColumnSpan="3" Height="2" Minimum="0" Maximum="100" Margin="0,9,0,0"
                                  Value="{Binding Progress, Mode=OneWay}" Foreground="{Binding StatusBrush}"/>
                   </Grid>
                 </Border>
+                <DataTemplate.Triggers>
+                  <Trigger SourceName="row" Property="IsMouseOver" Value="True">
+                    <Setter TargetName="row" Property="Background" Value="#0AFFFFFF"/>
+                    <Setter TargetName="acts" Property="Opacity" Value="1"/>
+                  </Trigger>
+                  <DataTrigger Binding="{Binding Selected}" Value="True"><Setter TargetName="row" Property="Background" Value="#17171A"/></DataTrigger>
+                  <DataTrigger Binding="{Binding Progress}" Value="0"><Setter TargetName="bar" Property="Visibility" Value="Collapsed"/></DataTrigger>
+                </DataTemplate.Triggers>
               </DataTemplate>
             </ItemsControl.ItemTemplate>
           </ItemsControl>
@@ -574,17 +611,17 @@ namespace RC {
           <ColumnDefinition Width="Auto"/>
         </Grid.ColumnDefinitions>
         <Button x:Name="BtnTest" Height="36" Padding="12,0" Background="#2A2A2F" BorderBrush="Transparent" FontWeight="SemiBold" VerticalAlignment="Center"
-                ToolTip="Compress 20 seconds of the picked recording and play a side-by-side comparison">
+                ToolTip="Compress 20 seconds of the picked recording with your settings and play it side by side with the original">
           <StackPanel Orientation="Horizontal">
             <TextBlock Text="&#xE768;" FontFamily="{StaticResource Glyphs}" FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0"/>
-            <TextBlock x:Name="BtnTestText" Text="Test 20s" VerticalAlignment="Center"/>
+            <TextBlock x:Name="BtnTestText" Text="Preview" VerticalAlignment="Center"/>
           </StackPanel>
         </Button>
         <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="12,0,10,0">
           <TextBlock x:Name="SummaryText" Foreground="{StaticResource MutedBrush}" FontSize="12" TextTrimming="CharacterEllipsis"/>
           <ProgressBar x:Name="OverallBar" Height="2" Minimum="0" Maximum="1" Margin="0,5,0,0" Foreground="#4C8DFF"/>
         </StackPanel>
-        <Button x:Name="BtnStart" Grid.Column="2" Content="Start" Style="{StaticResource Primary}" Height="36" MinWidth="88" Padding="16,0" VerticalAlignment="Center"/>
+        <Button x:Name="BtnStart" Grid.Column="2" Content="Compress" Style="{StaticResource Primary}" Height="36" MinWidth="104" Padding="16,0" VerticalAlignment="Center" ToolTip="Start compressing (Ctrl+Enter)"/>
       </Grid>
     </Border>
   </Grid>
@@ -613,7 +650,7 @@ if ([IO.File]::Exists((Join-Path $fontDir 'RCInter-Regular.ttf'))) {
 $ui = @{}
 foreach ($n in 'Banner','BannerText','BtnInstall','DropRect','BtnAddFiles','BtnAddFolder','QualityLabel','QualitySlider',
                'RbHevc','RbAv1','RbOutNext','RbOutCustom','OutPathText','Queue','EmptyText','SummaryText','OverallBar',
-               'BtnClear','BtnStart','RbMax','RbBal','RbFast','RbJ1','RbJ2','RbJ3','BtnWatch','BtnWatchOff','WatchText','RbSmart','RbConst','BtnTest','BtnUpdates','VersionText','UpdateBanner','UpdateText','BtnInstallUpdate','EngineList','EngineInfo','QualityValue','BtnTestText','HeaderSub','Scroller','RbPBest','RbPBal','RbPSmall','BtnCustomize','AdvPanel','BtnAddMore','PresetNote') {
+               'BtnClear','BtnStart','RbMax','RbBal','RbFast','RbJ1','RbJ2','RbJ3','BtnWatch','BtnWatchOff','WatchText','RbSmart','RbConst','BtnTest','BtnUpdates','VersionText','UpdateBanner','UpdateText','BtnInstallUpdate','EngineList','EngineInfo','QualityValue','BtnTestText','HeaderSub','Scroller','RbPBest','RbPBal','RbPSmall','BtnCustomize','AdvPanel','BtnAddMore','PresetNote','RecTitle') {
     $ui[$n] = $window.FindName($n)
 }
 $window.TaskbarItemInfo = New-Object System.Windows.Shell.TaskbarItemInfo
@@ -640,7 +677,7 @@ $oldSettings = Join-Path $env:APPDATA 'RecordingCompressor\settings.json'
 if (-not [IO.File]::Exists($settingsFile) -and [IO.File]::Exists($oldSettings)) {
     try { [void][IO.Directory]::CreateDirectory($settingsDir); [IO.File]::Copy($oldSettings, $settingsFile) } catch { }
 }
-$script:cfg = @{ CQ = 22; Codec = 'hevc'; OutDir = ''; Speed = 'balanced'; Jobs = 2; WatchDir = ''; Mode = 'smart'; Engine = ''; HwSig = ''; HwProbes = @{}; ShowAdv = $false }
+$script:cfg = @{ CQ = 22; Codec = 'hevc'; OutDir = ''; Speed = 'balanced'; Jobs = 2; WatchDir = ''; Mode = 'smart'; Engine = ''; HwSig = ''; HwProbes = @{}; ShowAdv = $false; Win = $null }
 if ([IO.File]::Exists($settingsFile)) {
     try {
         $j = [IO.File]::ReadAllText($settingsFile) | ConvertFrom-Json
@@ -650,6 +687,7 @@ if ([IO.File]::Exists($settingsFile)) {
         if ($j.Mode) { $script:cfg.Mode = [string]$j.Mode }
         if ($j.Engine) { $script:cfg.Engine = [string]$j.Engine }
         if ($j.ShowAdv) { $script:cfg.ShowAdv = [bool]$j.ShowAdv }
+        if ($j.Win) { $script:cfg.Win = @{ L = [double]$j.Win.L; T = [double]$j.Win.T; W = [double]$j.Win.W; H = [double]$j.Win.H } }
         if ($j.HwSig) { $script:cfg.HwSig = [string]$j.HwSig }
         if ($j.HwProbes) { $h = @{}; foreach ($pp in $j.HwProbes.PSObject.Properties) { $h[$pp.Name] = [bool]$pp.Value }; $script:cfg.HwProbes = $h }
         if ($j.Jobs) { $script:cfg.Jobs = [math]::Min(3, [math]::Max(1, [int]$j.Jobs)) }
@@ -668,6 +706,11 @@ function Save-Settings {
 function Fmt-Size([double]$b) {
     if ($b -ge 1GB) { return ('{0:N2} GB' -f ($b / 1GB)) }
     return ('{0:N0} MB' -f ($b / 1MB))
+}
+function Fmt-Left([double]$s) {
+    if ($s -ge 5400) { return ('{0:N1} hours' -f ($s / 3600)) }
+    if ($s -ge 90) { return ('{0:N0} min' -f ($s / 60)) }
+    return 'a minute'
 }
 function Fmt-Time([double]$s) {
     $t = [TimeSpan]::FromSeconds([math]::Max(0, $s))
@@ -749,6 +792,8 @@ function Probe-Item($item) {
 
 function Set-State($item, [string]$state, [string]$status, [string]$brush) {
     $item.State = $state; $item.Status = $status; $item.StatusBrush = $brush
+    # the pill behind the status: the same colour, faint
+    $item.StatusBg = switch ($brush) { $C_RUN { '#264C8DFF' } $C_DONE { '#223DDC84' } $C_FAIL { '#26FF5A5F' } default { '#14FFFFFF' } }
 }
 
 function Get-OutPath($item) {
@@ -1343,6 +1388,8 @@ function Update-Ui {
     $ready = [bool]($script:ffmpeg -and $script:ffprobe)
     $hasPending = @($script:items | Where-Object { $_.State -eq 'Waiting' -or $_.State -eq 'Stopped' }).Count -gt 0
     $ui.BtnClear.IsEnabled = (-not $script:running) -and $count -gt 0
+    $ui.BtnClear.Visibility = if ($count -gt 0) { 'Visible' } else { 'Collapsed' }
+    $ui.RecTitle.Text = if ($count -gt 0) { "Recordings · $count" } else { 'Recordings' }
     $ui.RbOutNext.IsEnabled = -not $script:running; $ui.RbOutCustom.IsEnabled = -not $script:running
     $busy = $script:running -or [bool]$script:test
     foreach ($rb in 'RbMax','RbBal','RbFast','RbJ1','RbJ2','RbJ3','RbSmart','RbConst','RbHevc','RbAv1') { $ui[$rb].IsEnabled = -not $busy }
@@ -1355,7 +1402,7 @@ function Update-Ui {
     foreach ($rb in $ui.EngineList.Children) { $rb.IsEnabled = -not $busy }
     $ready = $ready -and $script:hwReady
     $ui.BtnTest.IsEnabled = $ready -and -not $busy -and $count -gt 0
-    $ui.BtnTestText.Text = if ($script:test) { 'Testing…' } else { 'Test 20s' }
+    $ui.BtnTestText.Text = if ($script:test) { 'Previewing…' } else { 'Preview' }
 
     $finished = @($script:items | Where-Object { 'Done','Skipped','Failed' -contains $_.State }).Count
     $frac = 0.0
@@ -1365,18 +1412,28 @@ function Update-Ui {
     if ($script:running) {
         $ui.BtnStart.Content = 'Stop'
         $ui.BtnStart.IsEnabled = $true
-        $ui.SummaryText.Text = "$finished of $count done · saved $(Fmt-Size $script:savedBytes)"
+        # time left: media still to do, divided by how fast it's all going together
+        $left = 0.0; $rate = 0.0
+        foreach ($job in $script:jobs) { $left += [math]::Max(0, $job.Item.Duration - $job.Time); $rate += $job.Speed }
+        foreach ($i in $script:items) { if ($i.State -eq 'Waiting' -or $i.State -eq 'Stopped') { $left += $i.Duration } }
+        $eta = if ($rate -gt 0) { " · about $(Fmt-Left ($left / $rate)) left" } else { '' }
+        $saved = if ($script:savedBytes -gt 0) { " · saved $(Fmt-Size $script:savedBytes)" } else { '' }
+        $ui.SummaryText.Text = "$finished of $count done$eta$saved"
+        $ui.OverallBar.Visibility = 'Visible'
         $ui.OverallBar.Value = $overall
         $window.TaskbarItemInfo.ProgressState = 'Normal'
         $window.TaskbarItemInfo.ProgressValue = $overall
     } else {
-        $ui.BtnStart.Content = 'Start'
+        $todo = @($script:items | Where-Object { 'Waiting','Stopped','Failed' -contains $_.State }).Count
+        $ui.BtnStart.Content = if ($todo -gt 0) { "Compress $todo" } else { 'Compress' }
+        $ui.OverallBar.Visibility = 'Collapsed'
         $hasFailed = @($script:items | Where-Object { $_.State -eq 'Failed' }).Count -gt 0
         $ui.BtnStart.IsEnabled = $ready -and ($hasPending -or $hasFailed) -and -not $script:test
         [long]$total = 0; foreach ($i in $script:items) { $total += $i.Size }
         if (-not $script:hwReady -and $script:ffmpeg) { $ui.SummaryText.Text = 'Checking your hardware…' }
         elseif ($script:test) { $ui.SummaryText.Text = "Testing 20 seconds…" }
         elseif ($count -eq 0) { $ui.SummaryText.Text = 'Add recordings to start' }
+        elseif ($script:savedBytes -gt 0 -and $todo -eq 0) { $ui.SummaryText.Text = "All done · saved $(Fmt-Size $script:savedBytes)" }
         elseif ($script:savedBytes -gt 0) { $ui.SummaryText.Text = "$count recordings · saved $(Fmt-Size $script:savedBytes)" }
         else { $ui.SummaryText.Text = "$count recordings · $(Fmt-Size $total)" }
         $ui.OverallBar.Value = $overall
@@ -1774,11 +1831,48 @@ $ui.Queue.Add_PreviewMouseLeftButtonDown({ param($s, $e) Safe {
     foreach ($i in $script:items) { if ($i.Selected -and $i -ne $item) { $i.Selected = $false } }
     $item.Selected = $true; $script:selected = $item
     if ($e.ClickCount -lt 2) { return }
+    Show-Item $item
+} })
+
+function Show-Item($item) {
     if ($item.State -eq 'Failed' -and $item.LogPath -and [IO.File]::Exists($item.LogPath)) { Start-Process notepad.exe -ArgumentList (Q $item.LogPath); return }
     $target = $item.Path
     if (($item.State -eq 'Done' -or $item.State -eq 'Skipped') -and $item.OutPath) { $target = $item.OutPath }
     if ([IO.File]::Exists($target)) { Start-Process explorer.exe -ArgumentList ('/select,' + (Q $target)) }
+}
+function Remove-Item2($item) {
+    if (-not $item -or $item.State -eq 'Running') { return }
+    [void]$script:items.Remove($item)
+    if ($script:selected -eq $item) { $script:selected = $null }
+    Update-Ui
+}
+# the buttons on each row
+$ui.Queue.AddHandler([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent, [System.Windows.RoutedEventHandler]{ param($s, $e) Safe {
+    $btn = $e.OriginalSource
+    $item = $btn.DataContext
+    if (-not ($item -is [RC.QueueItem])) { return }
+    switch ([string]$btn.Tag) { 'show' { Show-Item $item } 'remove' { Remove-Item2 $item } }
+    $e.Handled = $true
 } })
+
+# keys: Ctrl+O add files, Delete remove the picked one, Ctrl+Enter start or stop
+$window.Add_PreviewKeyDown({ param($s, $e) Safe {
+    $ctrl = ([System.Windows.Input.Keyboard]::Modifiers -band [System.Windows.Input.ModifierKeys]::Control) -ne 0
+    if ($ctrl -and $e.Key -eq 'O') { $ui.BtnAddMore.RaiseEvent((New-Object System.Windows.RoutedEventArgs([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent))); $e.Handled = $true }
+    elseif ($ctrl -and $e.Key -eq 'Return' -and $ui.BtnStart.IsEnabled) { $ui.BtnStart.RaiseEvent((New-Object System.Windows.RoutedEventArgs([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent))); $e.Handled = $true }
+    elseif ($e.Key -eq 'Delete' -and $script:selected -and -not ($e.OriginalSource -is [System.Windows.Controls.Primitives.TextBoxBase])) { Remove-Item2 $script:selected; $e.Handled = $true }
+} })
+
+# open where it was last time, if that's still on a screen
+if ($script:cfg.Win) {
+    $w = $script:cfg.Win
+    $vs = [System.Windows.SystemParameters]
+    if ($w.W -ge 400 -and $w.H -ge 500 -and $w.L -ge $vs::VirtualScreenLeft - 50 -and $w.T -ge $vs::VirtualScreenTop - 20 -and
+        $w.L + 100 -le $vs::VirtualScreenLeft + $vs::VirtualScreenWidth -and $w.T + 100 -le $vs::VirtualScreenTop + $vs::VirtualScreenHeight) {
+        $window.WindowStartupLocation = 'Manual'
+        $window.Left = $w.L; $window.Top = $w.T; $window.Width = $w.W; $window.Height = $w.H
+    }
+}
 
 $window.Add_Closing({ param($s, $e)
     if ($script:running) {
@@ -1787,6 +1881,7 @@ $window.Add_Closing({ param($s, $e)
         Stop-Run
     }
     if ($script:test) { try { $script:test.Proc.Kill() } catch { } }
+    if ($window.WindowState -eq 'Normal') { $script:cfg.Win = @{ L = $window.Left; T = $window.Top; W = $window.Width; H = $window.Height } }
     Save-Settings
 })
 
