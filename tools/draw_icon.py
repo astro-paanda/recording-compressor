@@ -1,5 +1,5 @@
-# Shrnk's icon, drawn as a sibling of Ricochet 34's "Night" icon: the same near-black tile,
-# hairline edge, top light and white bar, and the same two-tone blue ribbon strokes.
+# Shrnk's icon, drawn as a sibling of Ricochet's: the same navy tile,
+# hairline edge and white bar, and the same two-tone blue ribbon strokes.
 # Ricochet's glyph bounces off a bar; this one presses down onto it from both sides.
 import os, sys, cairocffi as cairo
 from PIL import Image
@@ -22,9 +22,7 @@ def draw(S):
     ctx = cairo.Context(surf); ctx.scale(S/100, S/100)   # Ricochet's icon is drawn on a 100 x 100 grid
     small = S <= 24
     # tile
-    rrect(ctx, 0, 0, 100, 100, 22); ctx.set_source(lin(0, 0, 0, 100, [(0, '#1f1f26'), (1, '#0c0c0f')])); ctx.fill()
-    rrect(ctx, 0, 0, 100, 100, 22); ctx.set_source(lin(0, 0, 0, 100, [(0, '#ffffff', .16), (.5, '#ffffff', 0)]))
-    ctx.save(); ctx.clip(); ctx.paint_with_alpha(.35); ctx.restore()
+    rrect(ctx, 0, 0, 100, 100, 22); ctx.set_source(lin(0, 0, 0, 100, [(0, '#14203d'), (1, '#0a0f1d')])); ctx.fill()
     rrect(ctx, .5, .5, 99, 99, 21.5); ctx.set_source_rgba(1, 1, 1, .10); ctx.set_line_width(1); ctx.stroke()
     # the bar (Ricochet's is at the top; here it's what everything presses down to)
     bh = 6 if small else 4.5
@@ -34,7 +32,8 @@ def draw(S):
     ctx.set_line_cap(cairo.LINE_CAP_ROUND); ctx.set_line_width(lw)
     # Ricochet leaves 3.75 between the bottom of its bar and the top edge of the stroke; same here, on both sides
     gap = bh/2 + 3.75 + lw/2
-    w, h = 16.5, 13
+    # the arrows reach as far as Ricochet's do: its left leg ends 24.5 from the side and 22.5 from the bottom of the tile
+    w, h = 50 - 24.5, 50 - 22.5 - gap
     for d in (-1, 1):
         tip = 50 + d * gap; end = tip + d * h
         ctx.move_to(50 - w, end); ctx.line_to(50, tip)

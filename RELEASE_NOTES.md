@@ -1,2 +1,6 @@
-- The progress line under a recording only shows while it's compressing
-- Includes 2.1's polish pass
+- A full visual pass: Shrnk now uses Ricochet's exact colors, type, spacing and controls
+- Nothing slides under the bottom bar any more, and text stays sharp on every screen and scale
+- Long names and paths end in an ellipsis and show in full when you hover
+- The window can go smaller, never opens bigger than your screen, and settings go two across when there's room
+- Messages and tooltips match the app
+- New icon: same line spacing and arrow reach as Ricochet's

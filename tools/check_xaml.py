@@ -1,37 +1,35 @@
 #!/usr/bin/env python3
-"""Checks the app's XAML for mistakes WPF only reports at runtime: duplicate resource keys,
-StaticResource used before (or without) its definition, and x:Name used twice."""
+"""Checks the app's XAML for mistakes WPF only reports at runtime (duplicate keys, resources used before or without their
+definition, repeated names, names the script looks up that don't exist), and that the look stays in one place: outside the
+style block nothing may write its own color, text size, corner or icon font."""
 import re, sys, xml.etree.ElementTree as ET
 src = open(sys.argv[1], encoding='utf-8-sig').read()
-xaml = re.search(r"\[xml\]\$xaml = @'\n(.*?)\n'@", src, re.S).group(1)
-X = '{http://schemas.microsoft.com/winfx/2006/xaml}'
-root = ET.fromstring(xaml)
-errors, names = [], {}
-def walk(el, scopes, in_template=False):
-    # a Resources element opens a dictionary whose keys must be unique; later siblings can use its keys
-    if el.tag.endswith('.Resources'):
-        keys = set(); scopes.append(keys)
-        for child in el:
-            k = child.get(X + 'Key')
-            if k is None and child.tag.endswith('Style') and child.get('TargetType'): k = '{type}' + child.get('TargetType')
-            if k in keys: errors.append(f'duplicate resource key "{k}"')
-            walk(child, list(scopes), in_template)
-            if k: keys.add(k)
-        return
-    tmpl = in_template or el.tag.endswith('Template')
-    for attr, val in el.attrib.items():
-        for m in re.finditer(r'\{StaticResource ([^}{]+)\}', val):
-            key = m.group(1).strip()
-            if not any(key in sc for sc in scopes): errors.append(f'StaticResource "{key}" used before it is defined')
-        if attr == X + 'Name' and not tmpl:
-            if val in names: errors.append(f'x:Name "{val}" used twice')
-            names[val] = 1
-    scopes = list(scopes)
-    for child in el: walk(child, scopes, tmpl)
-walk(root, [set()])
-# every name the script looks up must exist
+X = '{http://schemas.microsoft.com/winfx/2006/xaml}'; P = '{http://schemas.microsoft.com/winfx/2006/xaml/presentation}'
+block = lambda n: re.search(r"\[xml\]\$" + n + r" = @'\n(.*?)\n'@", src, re.S).group(1)
+errors, keys, names = [], set(), {}
+def refs(el, own):
+    for v in list(el.attrib.values()):
+        for k in re.findall(r'\{(?:Static|Dynamic)Resource ([^}{]+)\}', v):
+            if k.strip() not in keys: errors.append(f'{own}: resource "{k}" used before it is defined')
+    for c in el: refs(c, own)
+for child in ET.fromstring(block('styleXaml')):
+    refs(child, 'style'); k = child.get(X + 'Key') or '{type}' + str(child.get('TargetType'))
+    if k in keys: errors.append(f'duplicate resource key "{k}"')
+    keys.add(k)
+def walk(el, own, tmpl):
+    tmpl = tmpl or el.tag.endswith('Template')
+    n = el.get(X + 'Name')
+    if n and not tmpl:
+        if n in names: errors.append(f'x:Name "{n}" used twice')
+        names[n] = 1
+    for c in el: walk(c, own, tmpl)
+for b in ('xaml', 'dlgXaml'):
+    t = block(b); root = ET.fromstring(t); refs(root, b); walk(root, b, False)
+    for bad, what in ((r'"#[0-9A-Fa-f]{6,8}"', 'a color'), (r'FontSize="[\d.]+"', 'a text size'), (r'CornerRadius="[\d.,]+"', 'a corner'), (r'FontFamily="[^{]', 'a font')):
+        for m in re.findall(bad, t): errors.append(f'{b}: writes {what} of its own: {m}')
+code = re.sub(r"\[xml\]\$\w+ = @'\n.*?\n'@", '', src, flags=re.S)
+for m in re.findall(r"'#[0-9A-Fa-f]{6,8}'", code): errors.append(f'script: writes a color of its own: {m}')
 for n in re.findall(r"'([A-Za-z0-9]+)'", re.search(r"foreach \(\$n in (.*?)\) \{", src, re.S).group(1)):
     if n not in names: errors.append(f'script looks up "{n}" but the XAML has no such x:Name')
-if errors:
-    print('\n'.join(sorted(set(errors)))); sys.exit(1)
-print(f'XAML check passed ({len(names)} named elements)')
+if errors: print('\n'.join(sorted(set(errors)))); sys.exit(1)
+print(f'XAML check passed ({len(keys)} shared values and styles, {len(names)} named elements, no one-off colors, sizes, corners or fonts)')
