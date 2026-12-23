@@ -19,6 +19,7 @@ function Dark-Title($w) {
 function New-Msg([string]$text, [string]$heading, [bool]$ask) {
     $d = [Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $dlgXaml))
     $d.Title = 'Shrnk'; $d.Tag = 'No'
+    if ($window -and $window.Icon) { $d.Icon = $window.Icon }   # or it shows PowerShell's
     $d.FindName('DText').Text = $text
     if ($heading) { $d.FindName('DTitle').Text = $heading } else { $d.FindName('DTitle').Visibility = 'Collapsed' }
     $yes = $d.FindName('DYes')
