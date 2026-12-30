@@ -1,1 +1,3 @@
-- Shrnk now takes MXF files from cameras and editing apps, and saves them as MP4 with every audio track untouched
+- Transparent videos keep their mask: they're saved as ProRes 4444 (MOV) instead of being flattened, and every result is checked for it
+- Transparent DNxHR is left alone with a clear message, because FFmpeg can't read its mask
+- Fixed: resting the mouse on a cut-off name could pause the queue until you moved it

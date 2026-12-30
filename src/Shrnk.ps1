@@ -55,6 +55,7 @@ namespace RC {
         public bool Probed;
         public double Duration;
         public int AudioTracks;
+        public string Alpha = "";   // the pixel format of a transparent video, "unreadable" if FFmpeg can't read its mask, or empty
         public long Size;
         public string BaseDetail = "";
         public string OutPath = "";
@@ -693,6 +694,9 @@ Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, Sys
 
 $app = New-Object System.Windows.Application
 $app.ShutdownMode = 'OnExplicitShutdown'
+# Newer .NET leaves tooltips open for 24 days. That overflows WPF's timer math when a tick is running late, and every timer
+# (so the whole queue) sleeps until the tooltip closes. A minute is plenty.
+[System.Windows.Controls.ToolTipService]::ShowDurationProperty.OverrideMetadata([System.Windows.DependencyObject], (New-Object System.Windows.FrameworkPropertyMetadata ([object]60000)))
 $app.Resources = [Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $styleXaml))
 # Ricochet's type: Inter for everything, JetBrains Mono for numbers (both bundled; Segoe UI and Consolas if they're missing)
 $fontDir = Join-Path $PSScriptRoot 'fonts'
@@ -826,21 +830,30 @@ function Run-Capture([string]$exe, [string]$arguments) {
     $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
     $psi.StandardOutputEncoding = [Text.Encoding]::UTF8
     $p = [Diagnostics.Process]::Start($psi)
-    $null = $p.StandardError.ReadToEndAsync()
+    $errTask = $p.StandardError.ReadToEndAsync()
     $out = $p.StandardOutput.ReadToEnd()
     $p.WaitForExit()
+    try { $script:lastErr = [string]$errTask.Result } catch { $script:lastErr = '' }
     return $out
 }
 
 function Probe-File([string]$path) {
-    $json = Run-Capture $script:ffprobe ('-v error -probesize 200M -analyzeduration 200M -show_entries format=duration:stream=codec_type -of json ' + (Q $path))
+    $json = Run-Capture $script:ffprobe ('-v error -probesize 200M -analyzeduration 200M -show_entries format=duration:stream=codec_type,codec_name,pix_fmt -of json ' + (Q $path))
     $o = $json | ConvertFrom-Json
     $audio = @($o.streams | Where-Object { $_.codec_type -eq 'audio' }).Count
     $dur = 0.0
     if ($o.format -and $o.format.duration) {
         $dur = [double]::Parse([string]$o.format.duration, [Globalization.CultureInfo]::InvariantCulture)
     }
-    return @{ Audio = $audio; Duration = $dur }
+    $v = @($o.streams | Where-Object { $_.codec_type -eq 'video' }) | Select-Object -First 1
+    $alpha = ''
+    if ([string]$v.pix_fmt -match '^(yuva|ayuv|vuya|gbrap|rgba|bgra|argb|abgr|ya\d)') { $alpha = [string]$v.pix_fmt }
+    elseif ($v.codec_name -eq 'dnxhd') {
+        # FFmpeg can't read DNxHR's transparency and only says so in a warning
+        [void](Run-Capture $script:ffmpeg ('-hide_banner -nostdin -v warning -i ' + (Q $path) + ' -map 0:v:0 -frames:v 1 -f null -'))
+        if ($script:lastErr -match 'alpha.{0,20} is not implemented|block alpha') { $alpha = 'unreadable' }
+    }
+    return @{ Audio = $audio; Duration = $dur; Alpha = $alpha }
 }
 
 function Probe-Item($item) {
@@ -850,7 +863,13 @@ function Probe-Item($item) {
         $item.AudioTracks = $r.Audio; $item.Duration = $r.Duration
         $tracks = if ($r.Audio -eq 1) { '1 audio track' } else { "$($r.Audio) audio tracks" }
         $item.BaseDetail = "$(Fmt-Size $item.Size) · $(Fmt-Time $r.Duration) · $tracks"
+        $item.Alpha = $r.Alpha
+        if ($r.Alpha) { $item.BaseDetail += ' · transparent' }
         $item.Detail = $item.BaseDetail
+        if ($r.Alpha -eq 'unreadable') {
+            Set-State $item 'Failed' 'Would lose mask' $C_FAIL
+            $item.Detail = "Left alone: FFmpeg can't read DNxHR transparency. Export it as ProRes 4444 to keep the mask."
+        }
     } catch {
         Set-State $item 'Failed' "Can't read" $C_FAIL
         $item.Detail = "Not a readable video file · $(Fmt-Size $item.Size)"
@@ -863,8 +882,9 @@ function Set-State($item, [string]$state, [string]$status, [string]$tone) {
 
 function Get-OutPath($item) {
     $dir = if ($script:cfg.OutDir) { $script:cfg.OutDir } else { Join-Path ([IO.Path]::GetDirectoryName($item.Path)) 'Compressed' }
-    $out = Join-Path $dir ([IO.Path]::GetFileNameWithoutExtension($item.Path) + '.mp4')
-    if ($out -eq $item.Path) { $out = Join-Path $dir ([IO.Path]::GetFileNameWithoutExtension($item.Path) + '_compressed.mp4') }
+    $ext = if ($item.Alpha) { '.mov' } else { '.mp4' }   # transparency needs ProRes, and ProRes lives in MOV
+    $out = Join-Path $dir ([IO.Path]::GetFileNameWithoutExtension($item.Path) + $ext)
+    if ($out -eq $item.Path) { $out = Join-Path $dir ([IO.Path]::GetFileNameWithoutExtension($item.Path) + '_compressed' + $ext) }
     return $out
 }
 
@@ -877,7 +897,7 @@ function Get-VideoFiles([string]$root) {
         $d = $stack.Pop()
         try {
             foreach ($f in [IO.Directory]::GetFiles($d)) {
-                if ($Extensions -contains [IO.Path]::GetExtension($f).ToLower() -and -not $f.EndsWith('.partial.mp4')) { $result.Add($f) }
+                if ($Extensions -contains [IO.Path]::GetExtension($f).ToLower() -and $f -notmatch '\.partial\.(mp4|mov)$') { $result.Add($f) }
             }
             foreach ($sd in [IO.Directory]::GetDirectories($d)) {
                 if ([IO.Path]::GetFileName($sd) -eq 'Compressed') { continue }
@@ -908,7 +928,7 @@ function Scan-Watch {
     $busy = 0
     foreach ($f in (Get-VideoFiles $dir)) {
         if ($queued.ContainsKey($f.ToLower())) { continue }
-        if ([IO.File]::Exists((Get-OutPath @{ Path = $f }))) { continue }
+        if ([IO.File]::Exists((Get-OutPath @{ Path = $f })) -or [IO.File]::Exists((Get-OutPath @{ Path = $f; Alpha = 'x' }))) { continue }
         if (Test-Busy $f) { $busy++; continue }
         $new.Add($f)
     }
@@ -944,7 +964,7 @@ function Add-Paths([string[]]$paths) {
     foreach ($f in $files) {
         $ext = [IO.Path]::GetExtension($f).ToLower()
         if ($Extensions -notcontains $ext) { continue }
-        if ($f.EndsWith('.partial.mp4')) { continue }
+        if ($f -match '\.partial\.(mp4|mov)$') { continue }
         if ([IO.Path]::GetFileName([IO.Path]::GetDirectoryName($f)) -eq 'Compressed') { continue }
         if ($existing.ContainsKey($f.ToLower())) { continue }
         $existing[$f.ToLower()] = $true
@@ -1195,21 +1215,29 @@ function Get-EncodeArgs([bool]$gpu, [bool]$extras) {
 }
 
 # Attempts, in order: 0 = GPU + extras, 1 = GPU, 2 = GPU + AAC audio, 3 = CPU decode, 4 = CPU decode + AAC
+# Transparent videos: ProRes 4444, which keeps the mask and opens in Premiere. H.265 and AV1 would flatten it.
+function Get-AlphaArgs($item) {
+    $q = [math]::Max(3, [int]$script:cfg.CQ - 13)   # the same slider: 18 is 5, 21 is 8, 25 is 12
+    $rgb = if ($item.Alpha -match '^(gbrap|rgba|bgra|argb|abgr)') { ' -vf scale=out_color_matrix=bt709:out_range=tv -colorspace bt709 -color_primaries bt709 -color_trc bt709' } else { '' }
+    return "-c:v prores_ks -profile:v 4444 -vendor apl0 -pix_fmt yuva444p10le -alpha_bits 16 -q:v $q$rgb"
+}
+
 function Launch-Job($item, [int]$attempt) {
     $gpu = $attempt -le 2
     $extras = $attempt -eq 0
     $aac = ($attempt -eq 2 -or $attempt -eq 4)
     $out = Get-OutPath $item
-    foreach ($j in $script:jobs) { if ($j.Out -eq $out) { $out = $out -replace '\.mp4$', ' (2).mp4' } }
+    foreach ($j in $script:jobs) { if ($j.Out -eq $out) { $out = $out -replace '\.(mp4|mov)$', ' (2).$1' } }
     [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($out))
-    $tmp = $out -replace '\.mp4$', '.partial.mp4'
+    $tmp = $out -replace '\.(mp4|mov)$', '.partial.$1'
 
-    $hw    = Get-HwArgs $gpu
+    $hw    = if ($item.Alpha) { '' } else { Get-HwArgs $gpu }
+    $video = if ($item.Alpha) { Get-AlphaArgs $item } else { Get-EncodeArgs $gpu $extras }
     $audio = if ($aac) { '-c:a aac -b:a 320k' } else { '-c:a copy' }
     $maps = ' -map 0:v:0'
     for ($a = 0; $a -lt $item.AudioTracks; $a++) { $maps += " -map 0:a:$a" }
     $arguments = "-hide_banner -nostdin -loglevel error -y -probesize 200M -analyzeduration 200M $hw -i " + (Q $item.Path) +
-                 $maps + ' -map_metadata 0 ' + (Get-EncodeArgs $gpu $extras) + " $audio" +
+                 $maps + ' -map_metadata 0 ' + $video + " $audio" +
                  ' -movflags +faststart -progress pipe:1 -nostats ' + (Q $tmp)
 
     $psi = New-Object System.Diagnostics.ProcessStartInfo
@@ -1269,9 +1297,11 @@ function Complete-Job($job) {
     try {
         $r = Probe-File $job.Tmp
         $diff = [math]::Abs($r.Duration - $item.Duration)
-        if ($r.Audio -ne $item.AudioTracks -or ($item.Duration -gt 0 -and $diff -gt 1.5)) {
+        $flat = $item.Alpha -and -not $r.Alpha
+        if ($flat -or $r.Audio -ne $item.AudioTracks -or ($item.Duration -gt 0 -and $diff -gt 1.5)) {
             Remove-Temp $job.Tmp
             $why = "Result had $($r.Audio) of $($item.AudioTracks) audio tracks, length off by $([math]::Round($diff,1))s"
+            if ($flat) { $why = 'Result lost its transparency' }
             Write-FailLog $job $why $err
             if ($job.Attempt -lt 4) {
                 $item.Detail = 'Result didn''t match the original, retrying another way…'
@@ -1281,6 +1311,13 @@ function Complete-Job($job) {
             Set-State $item 'Failed' 'Check failed' $C_FAIL
             $item.Detail = "$why. Discarded · double-click for the log"
             $item.Progress = 0
+            return
+        }
+        if ($item.Alpha -and (New-Object IO.FileInfo $job.Tmp).Length -ge $item.Size) {
+            Remove-Temp $job.Tmp
+            Set-State $item 'Skipped' 'Already small' $C_SKIP
+            $item.Progress = 100
+            $item.Detail = "Kept the original: it can't get smaller at this quality and stay transparent"
             return
         }
         [IO.File]::Move($job.Tmp, $job.Out)
@@ -1298,7 +1335,7 @@ function Complete-Job($job) {
     $item.Progress = 100
     Set-State $item 'Done' "$pct% smaller" $C_DONE
     $aacNote = if ($job.Attempt -eq 2 -or $job.Attempt -eq 4) { ' (as AAC)' } else { '' }
-    $item.Detail = "$(Fmt-Size $item.Size) → $(Fmt-Size $outSize) · $($item.AudioTracks) audio tracks kept$aacNote"
+    $item.Detail = "$(Fmt-Size $item.Size) → $(Fmt-Size $outSize) · $($item.AudioTracks) audio tracks kept$aacNote$(if ($item.Alpha) { ' · mask kept (MOV)' })"
 }
 
 function Fill-Slots {
@@ -1376,7 +1413,7 @@ function Start-Test {
     [void][IO.Directory]::CreateDirectory($dir)
     $script:test = @{
         Item = $item; Len = $len; Start = [math]::Max(0, $item.Duration / 2 - $len / 2)
-        Sample = (Join-Path $dir 'sample.mp4')
+        Sample = (Join-Path $dir $(if ($item.Alpha) { 'sample.mov' } else { 'sample.mp4' }))
         Compare = (Join-Path $dir ('Comparison ' + [DateTime]::Now.ToString('HH-mm-ss') + '.mp4'))
         Phase = 'sample'; Attempt = 0; CmpAttempt = 0
     }
@@ -1389,9 +1426,10 @@ function Fmt-Num([double]$v) { return $v.ToString('0.###', [Globalization.Cultur
 function Launch-TestSample {
     $t = $script:test
     $gpu = $t.Attempt -eq 0
-    $hw = Get-HwArgs $gpu
+    $hw = if ($t.Item.Alpha) { '' } else { Get-HwArgs $gpu }
+    $video = if ($t.Item.Alpha) { Get-AlphaArgs $t.Item } else { Get-EncodeArgs $gpu $gpu }
     $a = "-hide_banner -nostdin -loglevel error -y $hw -ss $(Fmt-Num $t.Start) -i " + (Q $t.Item.Path) +
-         " -t $(Fmt-Num $t.Len) -map 0:v:0 " + (Get-EncodeArgs $gpu $gpu) + ' -an ' + (Q $t.Sample)
+         " -t $(Fmt-Num $t.Len) -map 0:v:0 " + $video + ' -an ' + (Q $t.Sample)
     $r = Start-Hidden $script:ffmpeg $a
     $t.Proc = $r.Proc; $t.Err = $r.Err
 }
