@@ -596,7 +596,7 @@ Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, Sys
                 <ContentControl Style="{StaticResource Ico}" Tag="{StaticResource IcoDrop}" Foreground="{StaticResource Text}"/>
               </Border>
               <TextBlock Text="Drop recordings here" Style="{StaticResource TTitle}" HorizontalAlignment="Center" Margin="0,12,0,0"/>
-              <TextBlock Text="Files or whole folders · MP4, MKV, MOV, FLV" Style="{StaticResource TNote}" HorizontalAlignment="Center" Margin="0,4,0,16"/>
+              <TextBlock Text="Files or whole folders · MP4, MKV, MOV, FLV, MXF" Style="{StaticResource TNote}" HorizontalAlignment="Center" Margin="0,4,0,16"/>
               <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
                 <Button x:Name="BtnAddFiles" Style="{StaticResource BtnPrimary}">
                   <StackPanel Orientation="Horizontal"><ContentControl Style="{StaticResource Ico}" Tag="{StaticResource IcoPlus}" Margin="-2,0,6,0"/><TextBlock Text="Add files" VerticalAlignment="Center"/></StackPanel>
@@ -725,7 +725,7 @@ $window.TaskbarItemInfo = New-Object System.Windows.Shell.TaskbarItemInfo
 # ------------------------------------------------------------------ state
 # what a recording is doing, by name; its colors are in the look above
 $C_WAIT = 'wait'; $C_RUN = 'run'; $C_DONE = 'done'; $C_FAIL = 'fail'; $C_SKIP = 'skip'
-$Extensions = @('.mp4', '.mkv', '.mov', '.flv')
+$Extensions = @('.mp4', '.mkv', '.mov', '.flv', '.mxf')
 
 $script:items = New-Object 'System.Collections.ObjectModel.ObservableCollection[RC.QueueItem]'
 $script:selected = $null
@@ -1785,7 +1785,7 @@ $window.Add_Drop({ param($s, $e)
 $ui.BtnAddFiles.Add_Click({ Safe {
     $dlg = New-Object Microsoft.Win32.OpenFileDialog
     $dlg.Multiselect = $true
-    $dlg.Filter = 'Video recordings|*.mp4;*.mkv;*.mov;*.flv|All files|*.*'
+    $dlg.Filter = 'Video recordings|*.mp4;*.mkv;*.mov;*.flv;*.mxf|All files|*.*'
     if ($dlg.ShowDialog($window)) { Add-Paths $dlg.FileNames }
 } })
 $ui.BtnAddFolder.Add_Click({ Safe {
